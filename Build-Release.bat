@@ -1,9 +1,7 @@
 @echo off
 setlocal EnableExtensions
 cd /d "%~dp0"
-call Build.bat
+call Build-OneFile.bat
 if errorlevel 1 exit /b 1
-
-echo.
-echo Release build is in dist\LocalWorkspaceMCP.exe
+echo Release build: dist\LocalWorkspaceMCP-Turbo-OneFile.exe
 exit /b 0

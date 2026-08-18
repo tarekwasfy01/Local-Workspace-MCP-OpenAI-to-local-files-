@@ -16,9 +16,10 @@ type ServerRuntime struct {
 	httpServer *http.Server
 	listener   net.Listener
 	running    bool
+	engine     *WorkspaceEngine
 }
 
-func NewServerRuntime() *ServerRuntime { return &ServerRuntime{} }
+func NewServerRuntime() *ServerRuntime { return &ServerRuntime{engine: NewWorkspaceEngine()} }
 
 func (r *ServerRuntime) IsRunning() bool {
 	r.mu.Lock()
@@ -44,7 +45,7 @@ func (r *ServerRuntime) Start(cfg *Config, logger func(string)) error {
 		return err
 	}
 
-	toolServer := &Server{Config: prepared}
+	toolServer := &Server{Config: prepared, Engine: r.engine}
 	mux := http.NewServeMux()
 	mux.HandleFunc(prepared.MCPPath, toolServer.HandleMCP)
 	mux.HandleFunc("/health", toolServer.HandleHealth)
@@ -55,8 +56,8 @@ func (r *ServerRuntime) Start(cfg *Config, logger func(string)) error {
 		Handler:           securityHeaders(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
-		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       120 * time.Second,
+		WriteTimeout:      0, // long build/test/agent calls may legitimately run for minutes
+		IdleTimeout:       5 * time.Minute,
 	}
 	r.httpServer = hs
 	r.listener = ln

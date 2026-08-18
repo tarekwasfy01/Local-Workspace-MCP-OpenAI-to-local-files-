@@ -127,17 +127,58 @@ func (t *TunnelRuntime) Start(cfg *Config, mcpURL string, logger func(string)) e
 	}
 	t.mu.Unlock()
 
-	common := []string{"--control-plane.tunnel-id", tunnelID, "--mcp.server-url", mcpURL}
-	doctorArgs := append([]string{"doctor", "--explain"}, common...)
-	if out, e := runTunnelTool(bin, apiKey, tunnelID, 25*time.Second, doctorArgs...); e != nil {
+	// Prefer the current documented profile flow:
+	//   tunnel-client init --profile ... --tunnel-id ... --mcp-server-url ...
+	//   tunnel-client doctor --profile ... --explain
+	//   tunnel-client run --profile ...
+	// Keep the older direct-flag path as a compatibility fallback for embedded
+	// tunnel-client builds that predate the profile-oriented CLI.
+	profile := runtimeTunnelProfile(cfg.Tunnel.ProfileName, tunnelID, mcpURL)
+	profileReady := false
+	initArgs := []string{"init", "--sample", "sample_mcp_remote_no_auth", "--profile", profile, "--tunnel-id", tunnelID, "--mcp-server-url", mcpURL}
+	if out, e := runTunnelTool(bin, apiKey, tunnelID, 20*time.Second, initArgs...); e == nil {
+		profileReady = true
 		if logger != nil {
-			logger("Tunnel doctor warning: " + compactLine(out, e.Error()))
+			logger("Tunnel profile prepared: " + profile)
 		}
-	} else if logger != nil {
-		logger("Tunnel doctor: OK")
+	} else {
+		lower := strings.ToLower(out + " " + e.Error())
+		if strings.Contains(lower, "already") || strings.Contains(lower, "exist") {
+			profileReady = true
+			if logger != nil {
+				logger("Tunnel profile already exists: " + profile)
+			}
+		} else if logger != nil {
+			logger("Profile setup unavailable; using compatibility mode: " + compactLine(out, e.Error()))
+		}
 	}
 
-	runArgs := append([]string{"run"}, common...)
+	var runArgs []string
+	if profileReady {
+		doctorArgs := []string{"doctor", "--profile", profile, "--explain"}
+		if out, e := runTunnelTool(bin, apiKey, tunnelID, 25*time.Second, doctorArgs...); e != nil {
+			profileReady = false
+			if logger != nil {
+				logger("Tunnel profile doctor warning; falling back to direct mode: " + compactLine(out, e.Error()))
+			}
+		} else if logger != nil {
+			logger("Tunnel doctor: OK (profile " + profile + ")")
+		}
+	}
+	if profileReady {
+		runArgs = []string{"run", "--profile", profile}
+	} else {
+		common := []string{"--control-plane.tunnel-id", tunnelID, "--mcp.server-url", mcpURL}
+		doctorArgs := append([]string{"doctor", "--explain"}, common...)
+		if out, e := runTunnelTool(bin, apiKey, tunnelID, 25*time.Second, doctorArgs...); e != nil {
+			if logger != nil {
+				logger("Tunnel doctor warning: " + compactLine(out, e.Error()))
+			}
+		} else if logger != nil {
+			logger("Tunnel doctor: OK (compatibility mode)")
+		}
+		runArgs = append([]string{"run"}, common...)
+	}
 	c := hiddenCmd(bin, runArgs...)
 	c.Env = tunnelEnv(apiKey, tunnelID)
 	stdout, err := c.StdoutPipe()
@@ -177,6 +218,23 @@ func (t *TunnelRuntime) Start(cfg *Config, mcpURL string, logger func(string)) e
 		}
 	}()
 	return nil
+}
+
+func runtimeTunnelProfile(base, tunnelID, mcpURL string) string {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		base = tunnelProfileName
+	}
+	base = regexp.MustCompile(`[^A-Za-z0-9._-]+`).ReplaceAllString(base, "-")
+	suffix := tunnelID
+	if len(suffix) > 8 {
+		suffix = suffix[len(suffix)-8:]
+	}
+	port := "http"
+	if m := regexp.MustCompile(`:(\d+)(?:/|$)`).FindStringSubmatch(mcpURL); len(m) == 2 {
+		port = m[1]
+	}
+	return fmt.Sprintf("%s-%s-%s", base, suffix, port)
 }
 
 func pipeTunnelLogReader(r interface{ Read([]byte) (int, error) }, logger func(string), prefix string) {

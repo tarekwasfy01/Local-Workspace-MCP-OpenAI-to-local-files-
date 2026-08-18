@@ -1,1 +1,3 @@
-This source package intentionally contains no compiled EXE. Run Build.bat or Build-Release.bat on Windows to create dist\LocalWorkspaceMCP.exe.
+The source package does not include a prebuilt LocalWorkspaceMCP application EXE.
+It DOES include embedded/tunnel-client.exe because that third-party runtime is compiled into the one-file release.
+Run Build-OneFile.bat on Windows to create dist\LocalWorkspaceMCP-Turbo-OneFile.exe.

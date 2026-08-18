@@ -1,22 +1,51 @@
-# Connect the local server to ChatGPT
+# Connect Local Workspace MCP Turbo to ChatGPT
 
-The GUI exposes a local MCP endpoint, normally:
+The application exposes the selected local folders through an MCP endpoint, normally:
 
-`http://127.0.0.1:8765/mcp`
+```text
+http://127.0.0.1:8765/mcp
+```
 
-ChatGPT does not connect to localhost directly. OpenAI's documented path for a local/private MCP server is **Secure MCP Tunnel**.
+Use OpenAI Secure MCP Tunnel for a private/local MCP server.
 
-Current setup flow (August 2026):
+Official documentation:
 
-1. In ChatGPT, enable **Developer mode** under **Settings > Security and login**.
-2. Open **Settings > Plugins**.
-3. Create a developer-mode app / connection.
-4. Choose **Tunnel** as the connection type and follow the Secure MCP Tunnel setup for the local endpoint.
-5. Point the tunnel to `http://127.0.0.1:8765/mcp`.
-6. Keep the Local Workspace MCP GUI running while using it.
+https://developers.openai.com/api/docs/guides/secure-mcp-tunnels
 
-Only folders shown in the GUI are available to MCP tools.
+## Setup
 
-Official references:
-- https://developers.openai.com/api/docs/guides/developer-mode
-- https://developers.openai.com/api/docs/guides/secure-mcp-tunnels
+1. Start `LocalWorkspaceMCP-Turbo-OneFile.exe`.
+2. Add the local folder(s) that ChatGPT may access.
+3. Configure filesystem/command permissions.
+4. In the **Secure MCP Tunnel** section, click **Auto Detect**.
+5. If credentials are not already available locally, use **OpenAI Tunnel Settings** to create/select a tunnel and **Runtime API Keys** to create the runtime key required by `tunnel-client`.
+6. Enter/save the values once and click **Start MCP + Tunnel**.
+7. Click **Tunnel /ui** to inspect local tunnel health if needed.
+8. Click **ChatGPT Plugins**. Create a developer-mode app/connection, choose **Tunnel**, then select the tunnel or provide its tunnel ID.
+
+The application uses the current `tunnel-client` profile flow when supported:
+
+```text
+tunnel-client init --profile ... --tunnel-id ... --mcp-server-url ...
+tunnel-client doctor --profile ... --explain
+tunnel-client run --profile ...
+```
+
+A compatibility fallback is retained for older embedded tunnel-client CLI forms.
+
+## Multi-chat worker mode
+
+The main chat can create a worker job with `coding_job_create` or `agent_job_create`.
+
+Each additional ChatGPT worker chat should use the same MCP connection and do this:
+
+```text
+1. agent_jobs_list
+2. agent_task_claim
+3. inspect/work on only the claimed task
+4. agent_task_submit
+```
+
+Results are stored under `.mcp-agents/jobs/...` in the selected project and the main chat can collect them with `agent_job_results`.
+
+The GUI can open multiple visible ChatGPT tabs and copy the worker instruction. It does not automatically submit prompts or read the browser DOM.

@@ -1,58 +1,364 @@
-# Local Workspace MCP GUI v0.2.0
+# Local Workspace MCP Turbo
 
-A native Windows GUI written in Go. It exposes only explicitly selected folders through a localhost MCP server.
-## Download
+**One-file native Windows MCP workspace server with OpenAI Secure MCP Tunnel, Codex-style local acceleration, parallel build/test tooling, and a file-based multi-chat agent bus.**
 
-https://github.com/tarekwasfy01/Local-Workspace-MCP-OpenAI-to-local-files-/releases/download/LocalWorkspaceMCP/LocalWorkspaceMCP.exe
+Local Workspace MCP Turbo lets ChatGPT work with explicitly selected folders on a Windows PC. The local MCP endpoint stays on `127.0.0.1`; the embedded OpenAI `tunnel-client` can connect it through Secure MCP Tunnel.
 
-## Build
+## Highlights
 
-Double-click `Build.bat`. If you want to build and immediately launch the GUI, use `Build-and-Run.bat`. Later you can use `Run-GUI.bat`.
+### One-file Windows app
 
-It uses only Go + Windows system APIs; no external GUI framework and no CGo are required. The result is created at:
+- Native Go / Win32 GUI
+- Windows x64
+- Single portable EXE
+- Embedded application icon
+- Embedded `tunnel-client.exe`
+- No Python runtime
+- No external GUI framework
+- Credentials stored in the current Windows user profile
+- Runtime keys protected with Windows DPAPI
 
-`dist\LocalWorkspaceMCP.exe`
+### Secure MCP Tunnel
 
-The source ZIP intentionally contains **no prebuilt EXE**.
+The GUI includes buttons for:
 
-## GUI workflow
+- **OpenAI Tunnel Settings**
+- **Runtime API Keys**
+- **ChatGPT Plugins**
+- **Tunnel /ui**
+- **Auto Detect** for locally available tunnel credentials
 
-1. Start `dist\LocalWorkspaceMCP.exe`.
-2. Click **Add Folder...**.
-3. Pick a folder with the native Windows folder picker.
-4. Choose **Yes** for Read + Write or **No** for Read only.
-5. Click **Start Server**.
+The MCP endpoint defaults to:
 
-You can remove folders or toggle Read/Write directly in the GUI. No PowerShell configuration script is needed.
+```text
+http://127.0.0.1:8765/mcp
+```
 
-## Non-freezing design
+Current OpenAI Secure MCP Tunnel documentation:
 
-The Win32 message loop stays on the main OS thread and performs UI work only. Potentially blocking work runs outside that thread:
+https://developers.openai.com/api/docs/guides/secure-mcp-tunnels
 
-- HTTP/MCP server: background goroutines / Go `net/http`
-- server start/stop/restart: background goroutines
-- folder canonicalization and disk checks: background goroutines
-- JSON configuration writes: background goroutines
-- Explorer launch: background goroutine
+### Turbo workspace engine
 
-Background work posts UI closures back to the Win32 message loop with a private `WM_APP` message. Active servers use an immutable configuration snapshot; changing folders/permissions triggers a graceful asynchronous restart. A generation counter prevents stale asynchronous configuration writes from becoming the final configuration.
+The server minimizes ChatGPT ↔ tunnel ↔ MCP roundtrips instead of relying on lots of tiny file operations.
 
-## BOM fix
+- Parallel in-memory workspace index
+- SHA-256 content hashes
+- Windows directory change watcher
+- Cached source text
+- Lightweight source-symbol index
+- Parallel file reads
+- Batch file writes
+- Transactional multi-file replacements
+- Compound patch + build/test validation
+- Workspace sessions and change deltas
+- Compact Git status/diff
+- Persistent hidden command shells
+- Structured compiler diagnostics
+- Parallel validation commands
+- Likely-affected test discovery
+- GZIP HTTP responses when supported by the client
+- Large MCP request support for batched edits
 
-The GUI saves `config.json` as UTF-8 **without BOM**. `LoadConfig` also strips an old UTF-8 BOM, so the earlier `invalid character 'ï'` error is handled automatically.
+## High-speed MCP tools
 
-## Security defaults
+Important tools include:
 
-- Bind: `127.0.0.1:8765`
-- MCP endpoint: `/mcp`
-- Filesystem: no access until you add a folder
-- Delete: OFF
-- Command execution: OFF
-- Backup before overwrite: ON
-- Path traversal outside roots: rejected
-- symlink/junction escape checks: enabled
-- audit log: enabled
+```text
+workspace_index
+smart_search
+project_search_and_read
+read_files
+write_files
+replace_many
+apply_patch_set
+batch_tools
+find_symbol
+read_symbol
+find_references
+get_context
+workspace_session_open
+workspace_changes_since
+project_snapshot
+git_status_diff
+build_project
+run_tests
+build_fix_context
+parallel_checks
+shell_session_start
+shell_session_exec
+shell_session_stop
+apply_and_validate
+affected_tests
+candidate_parallel_validate
+```
 
-## ChatGPT
+### Example: one context request instead of many reads
 
-ChatGPT cannot directly connect to localhost. For a local/private MCP server, use OpenAI Secure MCP Tunnel and ChatGPT Developer Mode. See `docs\CHATGPT_SETUP.md`.
+```text
+get_context(
+  root="MyProject",
+  symbol="PredictionProvider"
+)
+```
+
+The result can include matching definitions, only the relevant source slices, references, related files, and likely related tests.
+
+### Example: patch + validation in one MCP roundtrip
+
+```text
+apply_and_validate(
+  root="MyProject",
+  path=".",
+  operations=[...],
+  include_tests=true,
+  rollback_on_failure=true
+)
+```
+
+The server can apply the edits, build/test locally, return structured failures, and roll the changed files back if validation fails.
+
+## Parallel candidate validation
+
+`candidate_parallel_validate` can compare up to eight explicit patch candidates in isolated temporary Git worktrees.
+
+Each candidate is applied to its own worktree and validation commands are executed concurrently with Go goroutines. The original project is not changed during the comparison. A successful candidate with the lowest warning count is recommended.
+
+Git must be installed and the selected project must be a Git repository for this feature.
+
+## Multi-chat agent bus
+
+Local Workspace MCP Turbo can use several normal ChatGPT chats as cooperative workers **without scraping or extracting anything from the ChatGPT web UI**.
+
+Workers communicate only through MCP and temporary files inside the selected project:
+
+```text
+.mcp-agents/
+└── jobs/
+    └── job_xxxxx/
+        ├── manifest.json
+        ├── shared-context.txt
+        ├── WORKER-INSTRUCTION.txt
+        ├── task-001-task.txt
+        ├── task-001-result.txt
+        ├── task-002-task.txt
+        ├── task-002-result.txt
+        └── merged.txt
+```
+
+Available agent-bus tools:
+
+```text
+coding_job_create
+agent_job_create
+agent_jobs_list
+agent_task_claim
+agent_task_heartbeat
+agent_task_submit
+agent_job_status
+agent_job_results
+```
+
+### Fast workflow with multiple ChatGPT chats
+
+In the main chat, create a job:
+
+```text
+coding_job_create(
+  root="MyProject",
+  project_path=".",
+  goal="Add a new prediction provider everywhere it is relevant",
+  workers=4
+)
+```
+
+The server automatically creates specialized tasks such as:
+
+1. Source scout
+2. Implementation architect
+3. Tests and build
+4. Reviewer and risk
+
+For larger jobs it can also add performance, integration, compatibility, and acceptance-review workers.
+
+Open additional normal ChatGPT chats and tell each worker:
+
+```text
+@LocalMCPServer
+Use agent_jobs_list, claim the next free task with agent_task_claim,
+complete only that task, and save the result with agent_task_submit.
+```
+
+The claim is atomic, so multiple workers do not intentionally take the same pending task. A heartbeat mechanism can release stale claims later.
+
+Back in the main chat:
+
+```text
+agent_job_results(root="MyProject", job_id="job_...", merge=true)
+```
+
+The main chat receives the results through MCP and can continue with implementation or review.
+
+The GUI's **Open Worker Chats** button opens the configured number of normal ChatGPT tabs and copies a worker instruction to the clipboard. It does not control, scrape, or automatically submit the browser UI.
+
+## Optional API subagents
+
+API subagents are an optional second worker backend and are **disabled by default**.
+
+When enabled, the server can run independent OpenAI Responses API requests concurrently:
+
+```text
+api_agents_parallel
+api_agents_run_job
+```
+
+They use the same file-based job format as the normal ChatGPT workers. This means a job can be handled by normal chats today and API workers later without changing the project mailbox format.
+
+Configuration options include:
+
+- API agents enabled/disabled
+- encrypted API key
+- model
+- maximum concurrent agents
+- output-token limit per agent
+- total output-token budget
+
+The default API model is `gpt-5.6-luna` because it is intended for high-volume, cost-sensitive workloads. API use is separate from a ChatGPT subscription and may incur API charges.
+
+OpenAI API quickstart:
+
+https://platform.openai.com/docs/quickstart/make-your-first-api-request
+
+## Local concurrency
+
+Go goroutines are used for work that can run independently, including:
+
+- indexing source files
+- reading many files
+- batch operations
+- validation commands
+- candidate worktrees
+- API workers
+
+The configured concurrency limit prevents an accidental unbounded process/thread fan-out.
+
+## Project/build intelligence
+
+The server can auto-detect common project types and suggest build/test commands for:
+
+- .NET / C# solutions and projects
+- Go
+- Node
+- Rust
+- CMake projects
+
+Build output is parsed into compact structured diagnostics where possible instead of always returning the full console log.
+
+The source-symbol index is intentionally lightweight and fast. It is **not a full Roslyn, LSP, or compiler semantic model**. `find_symbol`, `read_symbol`, `find_references`, and `get_context` are optimized context-reduction tools rather than a replacement for an IDE language server.
+
+## Quick start
+
+1. Run `LocalWorkspaceMCP-Turbo-OneFile.exe`.
+2. Click **Add Folder...** and choose the project/workspace ChatGPT may access.
+3. Choose read-only or read/write access.
+4. Enable **Run commands** only if you want ChatGPT to build/test/run commands locally.
+5. Use **Auto Detect** for existing tunnel credentials, or open the provided OpenAI Tunnel Settings / Runtime API Keys buttons and enter them once.
+6. Click **Start MCP + Tunnel**.
+7. Open **ChatGPT Plugins**, create/select a developer-mode connection using **Tunnel**, and select the tunnel.
+8. Use the MCP tools from ChatGPT.
+
+The runtime tunnel credential is saved encrypted with Windows DPAPI for the current Windows user.
+
+## Permissions
+
+Permissions are intentionally separate:
+
+- Read files
+- Create/edit files
+- Copy/move/rename
+- Delete files — high risk, off by default
+- Run commands — high risk, off by default
+- Backup before overwrite
+
+`run_command`, persistent shells, builds, tests, and worktree validation run with the permissions of the Windows account that started the application. They are not OS sandboxes.
+
+## Configuration
+
+The installed one-file app stores its mutable configuration in the current user's application data directory rather than beside the EXE.
+
+Typical settings include:
+
+```json
+{
+  "listen": "127.0.0.1:8765",
+  "mcp_path": "/mcp",
+  "turbo": {
+    "enabled": true,
+    "max_index_file_bytes": 2097152,
+    "max_index_total_bytes": 268435456,
+    "max_batch_operations": 32,
+    "max_parallelism": 12
+  },
+  "agents": {
+    "enable_api_agents": false,
+    "model": "gpt-5.6-luna",
+    "max_agents": 4,
+    "max_output_tokens": 4000,
+    "max_total_output_tokens": 16000
+  }
+}
+```
+
+Secrets are not stored in plaintext in normal GUI configuration.
+
+## Build from source
+
+Requirements:
+
+- Go
+- Windows x64 target
+
+Build the one-file release:
+
+```bat
+Build-OneFile.bat
+```
+
+or manually:
+
+```powershell
+$env:GOOS='windows'
+$env:GOARCH='amd64'
+$env:CGO_ENABLED='0'
+go test ./...
+go vet ./...
+go build -trimpath -ldflags "-H=windowsgui -s -w" -o dist\LocalWorkspaceMCP-Turbo-OneFile.exe .
+```
+
+The embedded tunnel client, icon and license resources are compiled into the resulting EXE.
+
+## Security notes
+
+See [SECURITY.md](SECURITY.md).
+
+Important defaults:
+
+- localhost only
+- no shared roots until explicitly added
+- delete off
+- command execution off
+- overwrite backups on
+- path traversal rejected
+- junction/symlink containment checks
+- audit log
+- DPAPI-protected secrets
+
+## License
+
+See `LICENSE` and `licenses/THIRD-PARTY-NOTICES.txt`.
+
+The application includes bundled third-party components; their license texts/notices are included in the source and embedded release resources.
+
+## Disclaimer
+
+Local Workspace MCP Turbo is an independent project and is not an official OpenAI product.

@@ -50,6 +50,54 @@ func ToolDefinitions(cfg *Config) []map[string]any {
 		{"name": "delete_path", "title": "Delete file or directory", "description": "Delete a path only when the global delete permission is explicitly enabled. Disabled by default.", "inputSchema": schema(map[string]any{"root": rootProp, "path": pathProp, "recursive": map[string]any{"type": "boolean"}}, "root", "path"), "annotations": rwAnnotations(false, true)},
 		{"name": "run_command", "title": "Run local command", "description": "Run a shell command with working directory inside an allowed root. HIGH RISK: shell commands are not sandboxed and can access outside roots. Disabled by default.", "inputSchema": schema(map[string]any{"root": rootProp, "working_directory": pathProp, "command": map[string]any{"type": "string"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 300}}, "root", "working_directory", "command"), "annotations": rwAnnotations(false, true)},
 	}
+
+	stringArray := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+	fileWriteItem := map[string]any{"type": "object", "properties": map[string]any{"path": pathProp, "content": map[string]any{"type": "string"}, "overwrite": map[string]any{"type": "boolean"}}, "required": []string{"path", "content"}, "additionalProperties": false}
+	replaceItem := map[string]any{"type": "object", "properties": map[string]any{"path": pathProp, "old_text": map[string]any{"type": "string"}, "new_text": map[string]any{"type": "string"}, "replace_all": map[string]any{"type": "boolean"}}, "required": []string{"path", "old_text", "new_text"}, "additionalProperties": false}
+	patchItem := map[string]any{"type": "object", "properties": map[string]any{"kind": map[string]any{"type": "string", "enum": []string{"write", "replace", "mkdir"}}, "path": pathProp, "content": map[string]any{"type": "string"}, "overwrite": map[string]any{"type": "boolean"}, "old_text": map[string]any{"type": "string"}, "new_text": map[string]any{"type": "string"}, "replace_all": map[string]any{"type": "boolean"}}, "required": []string{"kind", "path"}, "additionalProperties": false}
+	taskItem := map[string]any{"type": "object", "properties": map[string]any{"title": map[string]any{"type": "string"}, "instructions": map[string]any{"type": "string"}}, "required": []string{"title", "instructions"}, "additionalProperties": false}
+	apiTaskItem := map[string]any{"type": "object", "properties": map[string]any{"role": map[string]any{"type": "string"}, "prompt": map[string]any{"type": "string"}}, "required": []string{"prompt"}, "additionalProperties": false}
+	callItem := map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}, "arguments": map[string]any{"type": "object"}}, "required": []string{"name"}, "additionalProperties": false}
+	tools = append(tools,
+		map[string]any{"name": "workspace_index", "title": "Build/refresh workspace index", "description": "Build or refresh the in-memory source index using parallel workers. The index caches hashes, searchable text and lightweight code symbols and is invalidated by filesystem change notifications.", "inputSchema": schema(map[string]any{"root": rootProp, "refresh": map[string]any{"type": "boolean"}}, "root"), "annotations": rwAnnotations(true, false)},
+		map[string]any{"name": "smart_search", "title": "Fast indexed code search", "description": "Search the RAM workspace index by path, content and symbol relevance. Faster than repeated filesystem scans for source-heavy projects.", "inputSchema": schema(map[string]any{"root": rootProp, "query": map[string]any{"type": "string"}, "queries": stringArray, "extensions": stringArray, "max_results": map[string]any{"type": "integer", "minimum": 1, "maximum": 200}}, "root"), "annotations": rwAnnotations(true, false)},
+		map[string]any{"name": "project_search_and_read", "title": "Search and read project context", "description": "Search the indexed project and read the highest-ranking source files in parallel in one MCP roundtrip.", "inputSchema": schema(map[string]any{"root": rootProp, "queries": stringArray, "extensions": stringArray, "max_files": map[string]any{"type": "integer", "minimum": 1, "maximum": 64}, "max_bytes_per_file": map[string]any{"type": "integer", "minimum": 1024}}, "root", "queries"), "annotations": rwAnnotations(true, false)},
+		map[string]any{"name": "read_files", "title": "Read many files in parallel", "description": "Read up to 64 files concurrently in one call.", "inputSchema": schema(map[string]any{"root": rootProp, "paths": stringArray, "encoding": map[string]any{"type": "string", "enum": []string{"text", "base64"}}, "limit_bytes_per_file": map[string]any{"type": "integer", "minimum": 1}}, "root", "paths"), "annotations": rwAnnotations(true, false)},
+		map[string]any{"name": "write_files", "title": "Write many files", "description": "Create or overwrite multiple text files in one roundtrip.", "inputSchema": schema(map[string]any{"root": rootProp, "files": map[string]any{"type": "array", "items": fileWriteItem}}, "root", "files"), "annotations": rwAnnotations(false, true)},
+		map[string]any{"name": "replace_many", "title": "Transactional multi-file replace", "description": "Apply exact replacements across multiple files as one transaction. If preparation or a write fails, already-written files are restored.", "inputSchema": schema(map[string]any{"root": rootProp, "edits": map[string]any{"type": "array", "items": replaceItem}}, "root", "edits"), "annotations": rwAnnotations(false, true)},
+		map[string]any{"name": "apply_patch_set", "title": "Apply explicit patch set", "description": "Apply a batch of write, replace and mkdir operations without repeated MCP roundtrips.", "inputSchema": schema(map[string]any{"root": rootProp, "operations": map[string]any{"type": "array", "items": patchItem}}, "root", "operations"), "annotations": rwAnnotations(false, true)},
+		map[string]any{"name": "batch_tools", "title": "Batch MCP operations", "description": "Run multiple MCP tool operations in one request, sequentially or concurrently. Nested batch_tools calls are rejected.", "inputSchema": schema(map[string]any{"calls": map[string]any{"type": "array", "items": callItem}, "parallel": map[string]any{"type": "boolean"}}, "calls"), "annotations": rwAnnotations(false, true)},
+		map[string]any{"name": "find_symbol", "title": "Find code symbol", "description": "Find indexed classes, interfaces, structs, records, methods and functions without reading entire source files.", "inputSchema": schema(map[string]any{"root": rootProp, "symbol": map[string]any{"type": "string"}}, "root", "symbol"), "annotations": rwAnnotations(true, false)},
+		map[string]any{"name": "read_symbol", "title": "Read code symbol", "description": "Read only the source region belonging to a named indexed symbol instead of transferring the whole file.", "inputSchema": schema(map[string]any{"root": rootProp, "symbol": map[string]any{"type": "string"}, "path": pathProp, "max_lines": map[string]any{"type": "integer", "minimum": 1, "maximum": 1000}}, "root", "symbol"), "annotations": rwAnnotations(true, false)},
+		map[string]any{"name": "find_references", "title": "Find symbol references", "description": "Find word-level references to a symbol across indexed text and return compact line snippets.", "inputSchema": schema(map[string]any{"root": rootProp, "symbol": map[string]any{"type": "string"}, "max_results": map[string]any{"type": "integer", "minimum": 1, "maximum": 500}}, "root", "symbol"), "annotations": rwAnnotations(true, false)},
+		map[string]any{"name": "get_context", "title": "Get compact code context", "description": "Fetch definitions, source slices, references, related files and related tests for a symbol in one roundtrip. Uses the lightweight RAM code index rather than downloading whole files.", "inputSchema": schema(map[string]any{"root": rootProp, "symbol": map[string]any{"type": "string"}, "max_definitions": map[string]any{"type": "integer", "minimum": 1, "maximum": 32}, "max_references": map[string]any{"type": "integer", "minimum": 1, "maximum": 200}, "max_lines_per_definition": map[string]any{"type": "integer", "minimum": 20, "maximum": 600}}, "root", "symbol"), "annotations": rwAnnotations(true, false)},
+		map[string]any{"name": "workspace_session_open", "title": "Open cached workspace session", "description": "Capture a hash baseline for a workspace or subdirectory so later calls can request only changes.", "inputSchema": schema(map[string]any{"root": rootProp, "path": pathProp, "refresh": map[string]any{"type": "boolean"}}, "root"), "annotations": rwAnnotations(true, false)},
+		map[string]any{"name": "workspace_changes_since", "title": "Get workspace deltas", "description": "Return only added, modified and deleted indexed files since a workspace session baseline.", "inputSchema": schema(map[string]any{"session_id": map[string]any{"type": "string"}}, "session_id"), "annotations": rwAnnotations(true, false)},
+		map[string]any{"name": "project_snapshot", "title": "Inspect project once", "description": "Return project type, key files, RAM-index stats, suggested build/test commands and compact Git status/diff in one call.", "inputSchema": schema(map[string]any{"root": rootProp, "path": pathProp}, "root", "path"), "annotations": rwAnnotations(true, false)},
+		map[string]any{"name": "git_status_diff", "title": "Git status and diff", "description": "Return compact Git status, diff stat and diff for a project in one call.", "inputSchema": schema(map[string]any{"root": rootProp, "path": pathProp, "max_bytes": map[string]any{"type": "integer", "minimum": 1024}}, "root", "path"), "annotations": rwAnnotations(true, false)},
+		map[string]any{"name": "build_project", "title": "Build project", "description": "Auto-detect and build .NET, Go, Node, Rust or CMake projects and return structured compiler diagnostics instead of a huge raw log.", "inputSchema": schema(map[string]any{"root": rootProp, "path": pathProp, "command": map[string]any{"type": "string"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 1800}}, "root", "path"), "annotations": rwAnnotations(false, false)},
+		map[string]any{"name": "run_tests", "title": "Run project tests", "description": "Auto-detect and run project tests with structured diagnostics.", "inputSchema": schema(map[string]any{"root": rootProp, "path": pathProp, "command": map[string]any{"type": "string"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 1800}}, "root", "path"), "annotations": rwAnnotations(false, false)},
+		map[string]any{"name": "build_fix_context", "title": "Build with error context", "description": "Build a project and return structured compiler errors plus nearby source lines for the first failing files.", "inputSchema": schema(map[string]any{"root": rootProp, "path": pathProp, "command": map[string]any{"type": "string"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 1800}}, "root", "path"), "annotations": rwAnnotations(false, false)},
+		map[string]any{"name": "parallel_checks", "title": "Run checks concurrently", "description": "Run independent validation commands concurrently using Go goroutines and return ordered structured results.", "inputSchema": schema(map[string]any{"root": rootProp, "path": pathProp, "commands": stringArray, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 1800}}, "root", "path", "commands"), "annotations": rwAnnotations(false, false)},
+		map[string]any{"name": "shell_session_start", "title": "Start persistent command shell", "description": "Start a persistent hidden cmd.exe session in a workspace so repeated commands avoid process startup overhead.", "inputSchema": schema(map[string]any{"root": rootProp, "path": pathProp}, "root", "path"), "annotations": rwAnnotations(false, true)},
+		map[string]any{"name": "shell_session_exec", "title": "Run command in persistent shell", "description": "Execute a command in an existing persistent shell session and wait for a private completion marker.", "inputSchema": schema(map[string]any{"session_id": map[string]any{"type": "string"}, "command": map[string]any{"type": "string"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 1800}}, "session_id", "command"), "annotations": rwAnnotations(false, true)},
+		map[string]any{"name": "shell_session_stop", "title": "Stop persistent shell", "description": "Stop a persistent local command session.", "inputSchema": schema(map[string]any{"session_id": map[string]any{"type": "string"}}, "session_id"), "annotations": rwAnnotations(false, true)},
+		map[string]any{"name": "apply_and_validate", "title": "Apply edits and validate", "description": "Apply a multi-file patch set, run build/test or supplied validation commands, and optionally roll back automatically when validation fails.", "inputSchema": schema(map[string]any{"root": rootProp, "path": pathProp, "operations": map[string]any{"type": "array", "items": patchItem}, "validation_commands": stringArray, "include_tests": map[string]any{"type": "boolean"}, "parallel_validation": map[string]any{"type": "boolean"}, "rollback_on_failure": map[string]any{"type": "boolean"}, "continue_on_failure": map[string]any{"type": "boolean"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 1800}}, "root", "path", "operations"), "annotations": rwAnnotations(false, true)},
+		map[string]any{"name": "agent_job_create", "title": "Create multi-chat agent job", "description": "Create a file-based multi-agent job under .mcp-agents with independent task text files and a worker instruction. Other ChatGPT chats can claim tasks and submit results through MCP without browser scraping.", "inputSchema": schema(map[string]any{"root": rootProp, "title": map[string]any{"type": "string"}, "project_path": pathProp, "shared_context": map[string]any{"type": "string"}, "expected_workers": map[string]any{"type": "integer", "minimum": 1, "maximum": 32}, "tasks": map[string]any{"type": "array", "items": taskItem}}, "root", "title", "tasks"), "annotations": rwAnnotations(false, false)},
+		map[string]any{"name": "coding_job_create", "title": "Create parallel coding worker job", "description": "Turn one coding goal into 2-8 specialized file-based worker tasks (source scout, architecture, tests, review, performance and integration) and seed them with a local project snapshot. Intended for multiple normal ChatGPT chats or optional API workers.", "inputSchema": schema(map[string]any{"root": rootProp, "goal": map[string]any{"type": "string"}, "title": map[string]any{"type": "string"}, "project_path": pathProp, "workers": map[string]any{"type": "integer", "minimum": 2, "maximum": 8}}, "root", "goal"), "annotations": rwAnnotations(false, false)},
+		map[string]any{"name": "agent_task_claim", "title": "Claim next agent task", "description": "Atomically claim the next pending task from a file-based agent job. Stale worker claims can be automatically released.", "inputSchema": schema(map[string]any{"root": rootProp, "job_id": map[string]any{"type": "string"}, "worker_id": map[string]any{"type": "string"}, "stale_after_seconds": map[string]any{"type": "integer", "minimum": 60, "maximum": 86400}}, "root", "job_id"), "annotations": rwAnnotations(false, false)},
+		map[string]any{"name": "agent_task_heartbeat", "title": "Agent task heartbeat", "description": "Refresh a worker claim while a ChatGPT worker is still handling its task.", "inputSchema": schema(map[string]any{"root": rootProp, "job_id": map[string]any{"type": "string"}, "task_id": map[string]any{"type": "string"}, "worker_id": map[string]any{"type": "string"}}, "root", "job_id", "task_id"), "annotations": rwAnnotations(false, false)},
+		map[string]any{"name": "agent_task_submit", "title": "Submit agent result", "description": "Write a worker result into the job mailbox and mark the claimed task complete or failed.", "inputSchema": schema(map[string]any{"root": rootProp, "job_id": map[string]any{"type": "string"}, "task_id": map[string]any{"type": "string"}, "worker_id": map[string]any{"type": "string"}, "result": map[string]any{"type": "string"}, "summary": map[string]any{"type": "string"}, "files": stringArray, "failed": map[string]any{"type": "boolean"}, "error": map[string]any{"type": "string"}}, "root", "job_id", "task_id", "result"), "annotations": rwAnnotations(false, false)},
+		map[string]any{"name": "agent_job_status", "title": "Agent job status", "description": "Show pending, working, complete and failed worker tasks in a multi-chat job.", "inputSchema": schema(map[string]any{"root": rootProp, "job_id": map[string]any{"type": "string"}}, "root", "job_id"), "annotations": rwAnnotations(true, false)},
+		map[string]any{"name": "agent_job_results", "title": "Collect agent results", "description": "Collect all completed worker result files and optionally merge them into merged.txt for the main ChatGPT.", "inputSchema": schema(map[string]any{"root": rootProp, "job_id": map[string]any{"type": "string"}, "merge": map[string]any{"type": "boolean"}}, "root", "job_id"), "annotations": rwAnnotations(true, false)},
+		map[string]any{"name": "agent_jobs_list", "title": "List agent jobs", "description": "List recent file-based multi-chat jobs and their status counts.", "inputSchema": schema(map[string]any{"root": rootProp, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}}, "root"), "annotations": rwAnnotations(true, false)},
+		map[string]any{"name": "api_agents_parallel", "title": "Optional OpenAI API subagents", "description": "OPTIONAL/BILLED: run independent OpenAI Responses API tasks concurrently and return their outputs. Requires separately billed API access and must be enabled in config.", "inputSchema": schema(map[string]any{"tasks": map[string]any{"type": "array", "items": apiTaskItem}, "model": map[string]any{"type": "string"}, "max_agents": map[string]any{"type": "integer", "minimum": 1, "maximum": 16}, "max_output_tokens": map[string]any{"type": "integer", "minimum": 1}}, "tasks"), "annotations": rwAnnotations(false, false)},
+		map[string]any{"name": "api_agents_run_job", "title": "Run pending job tasks with API agents", "description": "OPTIONAL/BILLED: run the pending tasks of a file-based agent job through the OpenAI Responses API in parallel and write the outputs back into the same job mailbox.", "inputSchema": schema(map[string]any{"root": rootProp, "job_id": map[string]any{"type": "string"}, "model": map[string]any{"type": "string"}, "max_agents": map[string]any{"type": "integer", "minimum": 1, "maximum": 16}}, "root", "job_id"), "annotations": rwAnnotations(false, false)},
+	)
+	tools = append(tools,
+		map[string]any{"name": "candidate_parallel_validate", "title": "Validate competing patches in parallel", "description": "Create isolated temporary Git worktrees for up to 8 candidate patch sets, apply each candidate, run validation concurrently with Go goroutines, and recommend a successful candidate without modifying the original workspace.", "inputSchema": schema(map[string]any{"root": rootProp, "path": pathProp, "candidates": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}, "operations": map[string]any{"type": "array", "items": patchItem}}, "required": []string{"operations"}, "additionalProperties": false}}, "validation_commands": stringArray, "include_tests": map[string]any{"type": "boolean"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 1800}}, "root", "path", "candidates"), "annotations": rwAnnotations(false, true)},
+		map[string]any{"name": "affected_tests", "title": "Find likely affected tests", "description": "Use changed filenames and indexed code symbols to rank test files likely affected by the current edits, reducing unnecessary test runs.", "inputSchema": schema(map[string]any{"root": rootProp, "path": pathProp, "changed_files": stringArray}, "root"), "annotations": rwAnnotations(true, false)},
+	)
 	return tools
 }
 
@@ -109,6 +157,78 @@ func (s *Server) CallTool(remote, name string, args map[string]any) (out map[str
 		return s.toolDelete(args)
 	case "run_command":
 		return s.toolCommand(args)
+	case "workspace_index":
+		return s.toolWorkspaceIndex(args)
+	case "smart_search":
+		return s.toolSmartSearch(args)
+	case "project_search_and_read":
+		return s.toolProjectSearchRead(args)
+	case "read_files":
+		return s.toolReadFiles(args)
+	case "write_files":
+		return s.toolWriteFiles(args)
+	case "replace_many":
+		return s.toolReplaceMany(args)
+	case "apply_patch_set":
+		return s.toolPatchSet(args)
+	case "batch_tools":
+		return s.toolBatchCalls(remote, args)
+	case "find_symbol":
+		return s.toolFindSymbol(args)
+	case "read_symbol":
+		return s.toolReadSymbol(args)
+	case "find_references":
+		return s.toolFindReferences(args)
+	case "get_context":
+		return s.toolGetContext(args)
+	case "workspace_session_open":
+		return s.toolSessionOpen(args)
+	case "workspace_changes_since":
+		return s.toolChangesSince(args)
+	case "project_snapshot":
+		return s.toolProjectSnapshot(args)
+	case "git_status_diff":
+		return s.toolGitStatusDiff(args)
+	case "build_project":
+		return s.toolBuildProject(args, false)
+	case "run_tests":
+		return s.toolBuildProject(args, true)
+	case "build_fix_context":
+		return s.toolBuildFixContext(args)
+	case "parallel_checks":
+		return s.toolParallelChecks(args)
+	case "shell_session_start":
+		return s.toolShellStart(args)
+	case "shell_session_exec":
+		return s.toolShellExec(args)
+	case "shell_session_stop":
+		return s.toolShellStop(args)
+	case "apply_and_validate":
+		return s.toolApplyAndValidate(args)
+	case "agent_job_create":
+		return s.toolAgentJobCreate(args)
+	case "coding_job_create":
+		return s.toolCodingJobCreate(args)
+	case "agent_task_claim":
+		return s.toolAgentTaskClaim(args)
+	case "agent_task_heartbeat":
+		return s.toolAgentHeartbeat(args)
+	case "agent_task_submit":
+		return s.toolAgentSubmit(args)
+	case "agent_job_status":
+		return s.toolAgentJobStatus(args)
+	case "agent_job_results":
+		return s.toolAgentJobResults(args)
+	case "agent_jobs_list":
+		return s.toolAgentJobsList(args)
+	case "api_agents_parallel":
+		return s.toolAPIAgentsParallel(args)
+	case "api_agents_run_job":
+		return s.toolAPIAgentsRunJob(args)
+	case "candidate_parallel_validate":
+		return s.toolCandidateValidate(args)
+	case "affected_tests":
+		return s.toolAffectedTests(args)
 	default:
 		return nil, fmt.Errorf("unknown tool %q", name)
 	}
@@ -362,6 +482,7 @@ func (s *Server) toolMkdir(args map[string]any) (map[string]any, error) {
 	if err := os.MkdirAll(p, 0755); err != nil {
 		return nil, err
 	}
+	s.ensureEngine().InvalidateRoot(r.Name)
 	return map[string]any{"created": true, "path": filepath.ToSlash(relDisplay(r, p))}, nil
 }
 
@@ -429,6 +550,7 @@ func (s *Server) toolWrite(args map[string]any) (map[string]any, error) {
 	if backup != "" {
 		out["backup_path"] = filepath.ToSlash(relDisplay(r, backup))
 	}
+	s.ensureEngine().InvalidateRoot(r.Name)
 	return out, nil
 }
 
@@ -494,6 +616,7 @@ func (s *Server) toolReplace(args map[string]any) (map[string]any, error) {
 	if backup != "" {
 		out["backup_path"] = filepath.ToSlash(relDisplay(r, backup))
 	}
+	s.ensureEngine().InvalidateRoot(r.Name)
 	return out, nil
 }
 
@@ -576,6 +699,7 @@ func (s *Server) toolCopy(args map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.ensureEngine().InvalidateRoot(dr.Name)
 	return map[string]any{"copied": true, "source": filepath.ToSlash(relDisplay(sr, src)), "destination": filepath.ToSlash(relDisplay(dr, dst))}, nil
 }
 
@@ -631,6 +755,8 @@ func (s *Server) toolMove(args map[string]any) (map[string]any, error) {
 			return nil, fmt.Errorf("copied but failed to remove source: %w", err)
 		}
 	}
+	s.ensureEngine().InvalidateRoot(sr.Name)
+	s.ensureEngine().InvalidateRoot(dr.Name)
 	return map[string]any{"moved": true, "source": filepath.ToSlash(relDisplay(sr, src)), "destination": filepath.ToSlash(relDisplay(dr, dst))}, nil
 }
 
@@ -664,6 +790,7 @@ func (s *Server) toolDelete(args map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.ensureEngine().InvalidateRoot(r.Name)
 	return map[string]any{"deleted": true, "path": filepath.ToSlash(relDisplay(r, p))}, nil
 }
 

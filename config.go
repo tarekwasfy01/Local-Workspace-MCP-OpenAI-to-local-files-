@@ -30,6 +30,23 @@ type TunnelConfig struct {
 	ProfileName            string `json:"profile_name"`
 }
 
+type TurboConfig struct {
+	Enabled            bool  `json:"enabled"`
+	MaxIndexFileBytes  int64 `json:"max_index_file_bytes"`
+	MaxIndexTotalBytes int64 `json:"max_index_total_bytes"`
+	MaxBatchOperations int   `json:"max_batch_operations"`
+	MaxParallelism     int   `json:"max_parallelism"`
+}
+
+type AgentConfig struct {
+	EnableAPIAgents      bool   `json:"enable_api_agents"`
+	APIKeyProtected      string `json:"api_key_protected"`
+	Model                string `json:"model"`
+	MaxAgents            int    `json:"max_agents"`
+	MaxOutputTokens      int    `json:"max_output_tokens"`
+	MaxTotalOutputTokens int    `json:"max_total_output_tokens"`
+}
+
 type Config struct {
 	Listen                string       `json:"listen"`
 	MCPPath               string       `json:"mcp_path"`
@@ -40,6 +57,8 @@ type Config struct {
 	Permissions           Permissions  `json:"permissions"`
 	Roots                 []RootConfig `json:"roots"`
 	Tunnel                TunnelConfig `json:"tunnel"`
+	Turbo                 TurboConfig  `json:"turbo"`
+	Agents                AgentConfig  `json:"agents"`
 }
 
 func DefaultConfig() *Config {
@@ -53,6 +72,8 @@ func DefaultConfig() *Config {
 		Permissions:           Permissions{Read: true, Write: true, CopyMove: true, Delete: false, RunCommands: false},
 		Roots:                 []RootConfig{},
 		Tunnel:                TunnelConfig{ProfileName: "local-workspace-mcp"},
+		Turbo:                 TurboConfig{Enabled: true, MaxIndexFileBytes: 2 << 20, MaxIndexTotalBytes: 256 << 20, MaxBatchOperations: 32, MaxParallelism: 12},
+		Agents:                AgentConfig{EnableAPIAgents: false, Model: "gpt-5.6-luna", MaxAgents: 4, MaxOutputTokens: 4000, MaxTotalOutputTokens: 16000},
 	}
 }
 
@@ -132,6 +153,30 @@ func cloneConfigPortable(c *Config) *Config {
 }
 
 func applyConfigDefaults(cfg *Config) {
+	if cfg.Turbo.MaxIndexFileBytes <= 0 {
+		cfg.Turbo.MaxIndexFileBytes = 2 << 20
+	}
+	if cfg.Turbo.MaxIndexTotalBytes <= 0 {
+		cfg.Turbo.MaxIndexTotalBytes = 256 << 20
+	}
+	if cfg.Turbo.MaxBatchOperations <= 0 {
+		cfg.Turbo.MaxBatchOperations = 32
+	}
+	if cfg.Turbo.MaxParallelism <= 0 {
+		cfg.Turbo.MaxParallelism = 12
+	}
+	if cfg.Agents.Model == "" {
+		cfg.Agents.Model = "gpt-5.6-luna"
+	}
+	if cfg.Agents.MaxAgents <= 0 {
+		cfg.Agents.MaxAgents = 4
+	}
+	if cfg.Agents.MaxOutputTokens <= 0 {
+		cfg.Agents.MaxOutputTokens = 4000
+	}
+	if cfg.Agents.MaxTotalOutputTokens <= 0 {
+		cfg.Agents.MaxTotalOutputTokens = cfg.Agents.MaxAgents * cfg.Agents.MaxOutputTokens
+	}
 	if cfg.Tunnel.ProfileName == "" {
 		cfg.Tunnel.ProfileName = "local-workspace-mcp"
 	}
@@ -185,11 +230,7 @@ func (c *Config) Prepare() error {
 		if !info.IsDir() {
 			return fmt.Errorf("root %q is not a directory", r.Name)
 		}
-		resolved, err := filepath.EvalSymlinks(abs)
-		if err != nil {
-			return fmt.Errorf("root %q canonicalization failed: %w", r.Name, err)
-		}
-		resolved, err = filepath.Abs(resolved)
+		resolved, err := canonicalizeExistingPath(abs)
 		if err != nil {
 			return fmt.Errorf("root %q canonicalization failed: %w", r.Name, err)
 		}

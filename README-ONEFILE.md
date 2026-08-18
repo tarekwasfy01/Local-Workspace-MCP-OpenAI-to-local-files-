@@ -1,64 +1,45 @@
-# Local Workspace MCP + Secure MCP Tunnel — Go OneFile
+# Local Workspace MCP Turbo — One-file Windows release
 
-Native Windows x64 GUI. The distributed program is a single EXE.
+The release consists of one native Windows x64 executable:
 
-## Included in the EXE
-
-- Local Workspace MCP HTTP server (`127.0.0.1:8765/mcp`)
-- the supplied OpenAI `tunnel-client.exe` (extracted only to the current user's LocalAppData runtime cache when needed)
-- application icon
-- folder sharing / read-write permissions / command execution controls
-- Secure MCP Tunnel startup and local `/ui` launcher
-
-## First use
-
-1. Start `LocalWorkspaceMCP-OneFile.exe`.
-2. Add the folder(s) ChatGPT may access.
-3. Click **Auto Detect**. The app checks:
-   - `CONTROL_PLANE_TUNNEL_ID`
-   - `CONTROL_PLANE_API_KEY`
-   - fallback `OPENAI_API_KEY`
-   - existing local tunnel-client profiles/config files for a `tunnel_...` id
-4. If one of the values is missing, use the built-in buttons:
-   - **OpenAI Tunnel Settings**
-   - **Runtime API Keys**
-   - **ChatGPT Plugins**
-5. Paste any missing value once and click **Start MCP + Tunnel**.
-
-The Runtime API key is stored encrypted with Windows DPAPI, tied to the current Windows account. It is not saved as clear text.
-
-## Why browser login cannot fully replace the key
-
-OpenAI Secure MCP Tunnel currently requires a `tunnel_id` and a Runtime API key for the long-running `tunnel-client` daemon. The web pages can use your normal browser login to create/manage these values, but the daemon still needs the Runtime API key. The app therefore automates discovery and secure local persistence instead of scraping browser sessions or cookies.
-
-## Official setup pages
-
-- Tunnels: https://platform.openai.com/settings/organization/tunnels
-- Runtime API keys: https://platform.openai.com/settings/organization/api-keys
-- ChatGPT Plugins: https://chatgpt.com/plugins
-- Secure MCP Tunnel docs: https://developers.openai.com/api/docs/guides/secure-mcp-tunnels
-
-## Local files created at runtime
-
-- `%APPDATA%\LocalWorkspaceMCP\config.json` — non-secret settings + DPAPI ciphertext
-- `%LOCALAPPDATA%\LocalWorkspaceMCP\runtime\tunnel-client.exe` — extracted embedded tunnel client
-- `%LOCALAPPDATA%\LocalWorkspaceMCP\runtime\app.ico` — extracted embedded window icon
-
-These runtime files are implementation caches; distribution still requires only the one EXE.
-
-## Build
-
-From a Windows Go prompt:
-
-```bat
-set GOOS=windows
-set GOARCH=amd64
-set CGO_ENABLED=0
-go build -trimpath -ldflags "-H=windowsgui -s -w" -o dist\LocalWorkspaceMCP-OneFile.exe .
+```text
+LocalWorkspaceMCP-Turbo-OneFile.exe
 ```
 
-## Licenses
+It contains:
 
-Local Workspace MCP source: MIT (see `LICENSE`).
+- the Go/Win32 GUI
+- the local MCP server
+- the Turbo workspace/index engine
+- file-based multi-chat agent bus
+- optional Responses API worker support
+- the Secure MCP `tunnel-client`
+- application icon/resources
+- bundled license notices
 
-The embedded OpenAI Secure MCP `tunnel-client` is from the user's supplied package. Upstream `openai/tunnel-client` is Apache License 2.0. Keep the upstream Apache-2.0 notice when redistributing the combined binary.
+Mutable configuration is stored under the current Windows user's application-data directory. Runtime/API secrets entered in the GUI are protected using Windows DPAPI.
+
+## Start
+
+1. Run the EXE.
+2. Add one or more allowed folders.
+3. Configure permissions.
+4. Use **Auto Detect** or enter Tunnel ID + Runtime API Key once.
+5. Click **Start MCP + Tunnel**.
+6. Use **ChatGPT Plugins** to connect the tunnel.
+
+Default local MCP URL:
+
+```text
+http://127.0.0.1:8765/mcp
+```
+
+Default tunnel admin UI:
+
+```text
+http://127.0.0.1:8080/ui
+```
+
+OpenAI Secure MCP Tunnel documentation:
+
+https://developers.openai.com/api/docs/guides/secure-mcp-tunnels

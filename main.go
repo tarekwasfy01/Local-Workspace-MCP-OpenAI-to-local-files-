@@ -3,6 +3,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"flag"
 	"fmt"
 	"net/http"
@@ -16,8 +17,6 @@ import (
 	"time"
 	"unsafe"
 )
-
-const version = "1.0.0"
 
 const (
 	WM_DESTROY = 0x0002
@@ -97,6 +96,11 @@ const (
 	ID_CHATGPT_PLUGINS = 1046
 	ID_TUNNEL_UI       = 1047
 	ID_LICENSES        = 1048
+	ID_AGENT_ENABLE    = 1070
+	ID_AGENT_API_KEY   = 1071
+	ID_AGENT_COUNT     = 1072
+	ID_AGENT_MODEL     = 1073
+	ID_OPEN_WORKERS    = 1074
 )
 
 var (
@@ -135,6 +139,14 @@ var (
 	pCoTaskMemFree        = ole32.NewProc("CoTaskMemFree")
 	pCoInitializeEx       = ole32.NewProc("CoInitializeEx")
 	pCoUninitialize       = ole32.NewProc("CoUninitialize")
+	pOpenClipboard        = user32.NewProc("OpenClipboard")
+	pCloseClipboard       = user32.NewProc("CloseClipboard")
+	pEmptyClipboard       = user32.NewProc("EmptyClipboard")
+	pSetClipboardData     = user32.NewProc("SetClipboardData")
+	pGlobalAlloc          = kernel32.NewProc("GlobalAlloc")
+	pGlobalLock           = kernel32.NewProc("GlobalLock")
+	pGlobalUnlock         = kernel32.NewProc("GlobalUnlock")
+	pRtlMoveMemory        = kernel32.NewProc("RtlMoveMemory")
 )
 
 type point struct{ X, Y int32 }
@@ -188,10 +200,16 @@ type GUIApp struct {
 	serverGroup   uintptr
 	activityGroup uintptr
 	tunnelGroup   uintptr
+	agentGroup    uintptr
 	tunnelStatus  uintptr
 	tunnelIDEdit  uintptr
 	apiKeyEdit    uintptr
 	startTunnel   uintptr
+	agentEnableCB uintptr
+	agentAPIKey   uintptr
+	agentCountBtn uintptr
+	agentModel    uintptr
+	turboStatus   uintptr
 	endpointLabel uintptr
 	roots         uintptr
 	removeBtn     uintptr
@@ -235,7 +253,7 @@ func main() {
 	app.refreshRootList()
 	app.syncPermissionChecks()
 	app.setRuntimeStatus()
-	app.appendLog("Ready. Add folders, then start MCP + Secure Tunnel. Use Auto Detect for existing tunnel credentials.")
+	app.appendLog("Turbo MCP ready. Batch I/O, RAM index, code symbols, Git/build/test, persistent shells and multi-chat agent jobs are available.")
 	go app.autoDetectTunnel(false)
 
 	pShowWindow.Call(app.hwnd, SW_SHOW)
@@ -272,7 +290,7 @@ func createMainWindow() error {
 	if atom == 0 {
 		return fmt.Errorf("RegisterClassExW failed: %v", e)
 	}
-	title := utf16("Local Workspace MCP")
+	title := utf16("Local Workspace MCP Turbo")
 	hwnd, _, e := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(title)), WS_OVERLAPPEDWINDOW|WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 1080, 900, 0, 0, hinst, 0)
 	if hwnd == 0 {
 		return fmt.Errorf("CreateWindowExW failed: %v", e)
@@ -303,6 +321,8 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		return 0
 	case WM_DESTROY:
 		if app != nil {
+			_ = app.saveTunnelFields()
+			_ = app.saveAgentFields()
 			go app.runtime.Stop(3 * time.Second)
 			go app.tunnel.Stop(3 * time.Second)
 		}
@@ -320,8 +340,9 @@ func (a *GUIApp) createControls() {
 	a.permGroup = createControl("BUTTON", "Permissions", WS_CHILD|WS_VISIBLE|BS_GROUPBOX, 0, 0)
 	a.serverGroup = createControl("BUTTON", "MCP server", WS_CHILD|WS_VISIBLE|BS_GROUPBOX, 0, 0)
 	a.tunnelGroup = createControl("BUTTON", "Secure MCP Tunnel", WS_CHILD|WS_VISIBLE|BS_GROUPBOX, 0, 0)
+	a.agentGroup = createControl("BUTTON", "Turbo / multi-agent", WS_CHILD|WS_VISIBLE|BS_GROUPBOX, 0, 0)
 	a.activityGroup = createControl("BUTTON", "Activity", WS_CHILD|WS_VISIBLE|BS_GROUPBOX, 0, 0)
-	a.titleLabel = createControl("STATIC", "Local Workspace MCP", WS_CHILD|WS_VISIBLE, 0, 0)
+	a.titleLabel = createControl("STATIC", "Local Workspace MCP Turbo", WS_CHILD|WS_VISIBLE, 0, 0)
 	a.status = createControl("STATIC", "Stopped", WS_CHILD|WS_VISIBLE, 0, 0)
 	a.roots = createControl("LISTBOX", "", WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|WS_BORDER, WS_EX_CLIENTEDGE, ID_ROOTS)
 	a.removeBtn = createControl("BUTTON", "Remove", WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 0, ID_REMOVE)
@@ -350,10 +371,17 @@ func (a *GUIApp) createControls() {
 	createControl("BUTTON", "ChatGPT Plugins", WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 0, ID_CHATGPT_PLUGINS)
 	createControl("BUTTON", "Tunnel /ui", WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 0, ID_TUNNEL_UI)
 	createControl("BUTTON", "Licenses", WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 0, ID_LICENSES)
+	a.agentEnableCB = createControl("BUTTON", "Enable optional API subagents (billed separately)", WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_AUTOCHECKBOX, 0, ID_AGENT_ENABLE)
+	agentPlain, _ := unprotectSecret(a.cfg.Agents.APIKeyProtected)
+	a.agentAPIKey = createControl("EDIT", agentPlain, WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER|ES_AUTOHSCROLL|ES_PASSWORD, WS_EX_CLIENTEDGE, ID_AGENT_API_KEY)
+	a.agentCountBtn = createControl("BUTTON", fmt.Sprintf("API workers: %d", a.cfg.Agents.MaxAgents), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 0, ID_AGENT_COUNT)
+	a.agentModel = createControl("EDIT", a.cfg.Agents.Model, WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER|ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, ID_AGENT_MODEL)
+	a.turboStatus = createControl("STATIC", "Turbo: indexed batch I/O + parallel build/test + multi-chat agent bus", WS_CHILD|WS_VISIBLE, 0, 0)
+	createControl("BUTTON", "Open Worker Chats", WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 0, ID_OPEN_WORKERS)
 	a.logBox = createControl("EDIT", "", WS_CHILD|WS_VISIBLE|WS_VSCROLL|WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY, WS_EX_CLIENTEDGE, ID_LOG)
 
 	// Apply standard GUI font to every direct child we created.
-	handles := []uintptr{a.titleLabel, a.status, a.shareGroup, a.permGroup, a.serverGroup, a.tunnelGroup, a.activityGroup, a.endpointLabel, a.roots, a.removeBtn, a.toggleBtn, a.readCB, a.writeCB, a.copyMoveCB, a.deleteCB, a.commandCB, a.backupCB, a.endpoint, a.startStop, a.tunnelStatus, a.tunnelIDEdit, a.apiKeyEdit, a.startTunnel, a.logBox}
+	handles := []uintptr{a.titleLabel, a.status, a.shareGroup, a.permGroup, a.serverGroup, a.tunnelGroup, a.agentGroup, a.activityGroup, a.endpointLabel, a.roots, a.removeBtn, a.toggleBtn, a.readCB, a.writeCB, a.copyMoveCB, a.deleteCB, a.commandCB, a.backupCB, a.endpoint, a.startStop, a.tunnelStatus, a.tunnelIDEdit, a.apiKeyEdit, a.startTunnel, a.agentEnableCB, a.agentAPIKey, a.agentCountBtn, a.agentModel, a.turboStatus, a.logBox}
 	for _, h := range handles {
 		if h != 0 {
 			pSendMessageW.Call(h, WM_SETFONT, font, 1)
@@ -361,6 +389,7 @@ func (a *GUIApp) createControls() {
 	}
 	enable(a.removeBtn, false)
 	enable(a.toggleBtn, false)
+	setCheck(a.agentEnableCB, a.cfg.Agents.EnableAPIAgents)
 }
 
 func createControl(class, text string, style, exStyle uint32, id int) uintptr {
@@ -384,8 +413,8 @@ func (a *GUIApp) layout() {
 	if w < 1020 {
 		w = 1020
 	}
-	if h < 760 {
-		h = 760
+	if h < 900 {
+		h = 900
 	}
 	// Find controls with GetDlgItem to keep group/static handles out of app state.
 	get := func(id int) uintptr { x, _, _ := user32.NewProc("GetDlgItem").Call(a.hwnd, uintptr(id)); return x }
@@ -431,8 +460,18 @@ func (a *GUIApp) layout() {
 	move(createOrGetStatic(a.hwnd, 1060, "Tunnel ID"), 30, 486, 165, 22)
 	move(createOrGetStatic(a.hwnd, 1061, "Runtime API key"), 30, 521, 165, 22)
 
-	move(a.activityGroup, 15, 615, w-30, h-630)
-	move(a.logBox, 25, 637, w-50, h-665)
+	move(a.agentGroup, 15, 615, w-30, 115)
+	move(a.agentEnableCB, 30, 640, 315, 25)
+	move(createOrGetStatic(a.hwnd, 1075, "API key"), 360, 642, 55, 22)
+	move(a.agentAPIKey, 420, 638, 300, 26)
+	move(a.agentCountBtn, 730, 636, 125, 30)
+	move(get(ID_OPEN_WORKERS), 865, 636, 160, 30)
+	move(createOrGetStatic(a.hwnd, 1076, "Model"), 30, 681, 55, 22)
+	move(a.agentModel, 90, 677, 210, 26)
+	move(a.turboStatus, 320, 681, 520, 22)
+
+	move(a.activityGroup, 15, 740, w-30, h-755)
+	move(a.logBox, 25, 762, w-50, h-790)
 }
 
 func (a *GUIApp) handleCommand(id, code int) {
@@ -484,6 +523,22 @@ func (a *GUIApp) handleCommand(id, code int) {
 	case ID_LICENSES:
 		if code == 0 {
 			a.openLicenses()
+		}
+	case ID_AGENT_ENABLE:
+		if code == 0 {
+			a.saveAgentFields()
+		}
+	case ID_AGENT_COUNT:
+		if code == 0 {
+			a.cycleAgentCount()
+		}
+	case ID_AGENT_API_KEY, ID_AGENT_MODEL:
+		if code == 0 {
+			a.saveAgentFields()
+		}
+	case ID_OPEN_WORKERS:
+		if code == 0 {
+			a.openWorkerChats()
 		}
 	case ID_ROOTS:
 		if code == 1 {
@@ -580,10 +635,7 @@ func (a *GUIApp) addFolder() {
 	}
 	a.setStatus("Checking folder...")
 	go func() {
-		abs, err := filepath.Abs(path)
-		if err == nil {
-			abs, err = filepath.EvalSymlinks(abs)
-		}
+		abs, err := canonicalizeExistingPath(path)
 		if err == nil {
 			var st os.FileInfo
 			st, err = os.Stat(abs)
@@ -758,6 +810,7 @@ func (a *GUIApp) toggleServer() {
 	}
 	a.setStatus("Starting...")
 	enable(a.startStop, false)
+	_ = a.saveAgentFields()
 	cfg := a.snapshotConfig()
 	go func() {
 		a.opMu.Lock()
@@ -935,6 +988,7 @@ func (a *GUIApp) toggleTunnel() {
 		messageBox(a.hwnd, "Secure MCP Tunnel", err.Error(), MB_OK|MB_ICONERROR)
 		return
 	}
+	_ = a.saveAgentFields()
 	cfg := a.snapshotConfig()
 	go func() {
 		if !a.runtime.IsRunning() {
@@ -970,10 +1024,126 @@ func (a *GUIApp) openURL(url string) {
 	}()
 }
 
+func (a *GUIApp) saveAgentFields() error {
+	key := getText(a.agentAPIKey)
+	protected, err := protectSecret(key)
+	if err != nil {
+		return err
+	}
+	model := strings.TrimSpace(getText(a.agentModel))
+	if model == "" {
+		model = "gpt-5.6-luna"
+		setText(a.agentModel, model)
+	}
+	a.mu.Lock()
+	a.cfg.Agents.EnableAPIAgents = isChecked(a.agentEnableCB)
+	a.cfg.Agents.APIKeyProtected = protected
+	a.cfg.Agents.Model = model
+	a.generation++
+	cfg := cloneConfigPortable(a.cfg)
+	a.mu.Unlock()
+	return SaveConfig(a.configPath, cfg)
+}
+
+func (a *GUIApp) cycleAgentCount() {
+	a.mu.Lock()
+	n := a.cfg.Agents.MaxAgents
+	switch n {
+	case 2:
+		n = 4
+	case 4:
+		n = 8
+	case 8:
+		n = 2
+	default:
+		n = 2
+	}
+	a.cfg.Agents.MaxAgents = n
+	a.cfg.Agents.MaxTotalOutputTokens = n * a.cfg.Agents.MaxOutputTokens
+	cfg := cloneConfigPortable(a.cfg)
+	a.mu.Unlock()
+	setText(a.agentCountBtn, fmt.Sprintf("API workers: %d", n))
+	_ = SaveConfig(a.configPath, cfg)
+	a.appendLog(fmt.Sprintf("Optional API worker limit set to %d.", n))
+}
+
+func (a *GUIApp) openWorkerChats() {
+	a.mu.RLock()
+	n := a.cfg.Agents.MaxAgents
+	root := "<root>"
+	if len(a.cfg.Roots) > 0 {
+		root = a.cfg.Roots[0].Name
+	}
+	a.mu.RUnlock()
+	if n < 2 {
+		n = 2
+	}
+	if n > 8 {
+		n = 8
+	}
+	instruction := fmt.Sprintf("@LocalMCPServer Bearbeite die naechste freie Aufgabe des neuesten Agent-Jobs in Root %q. Nutze agent_jobs_list, dann agent_task_claim, erledige nur diese Aufgabe und speichere das Ergebnis mit agent_task_submit zurueck.", root)
+	if err := setClipboardText(instruction); err != nil {
+		a.appendLog("Clipboard warning: " + err.Error())
+	} else {
+		a.appendLog("Worker instruction copied to clipboard.")
+	}
+	for i := 0; i < n; i++ {
+		a.openURL("https://chatgpt.com/")
+		time.Sleep(80 * time.Millisecond)
+	}
+	a.appendLog(fmt.Sprintf("Opened %d visible ChatGPT worker tabs. Paste the clipboard instruction into each worker chat.", n))
+}
+
+func setClipboardText(text string) error {
+	r, _, e := pOpenClipboard.Call(0)
+	if r == 0 {
+		return fmt.Errorf("OpenClipboard: %v", e)
+	}
+	defer pCloseClipboard.Call()
+	pEmptyClipboard.Call()
+	u, err := syscall.UTF16FromString(text)
+	if err != nil {
+		return err
+	}
+	sz := uintptr(len(u) * 2)
+	h, _, e := pGlobalAlloc.Call(0x0002, sz)
+	if h == 0 {
+		return fmt.Errorf("GlobalAlloc: %v", e)
+	}
+	ptr, _, e := pGlobalLock.Call(h)
+	if ptr == 0 {
+		return fmt.Errorf("GlobalLock: %v", e)
+	}
+	if len(u) > 0 {
+		pRtlMoveMemory.Call(ptr, uintptr(unsafe.Pointer(&u[0])), sz)
+	}
+	pGlobalUnlock.Call(h)
+	r, _, e = pSetClipboardData.Call(13, h)
+	if r == 0 {
+		return fmt.Errorf("SetClipboardData: %v", e)
+	}
+	return nil
+}
+
+type gzipResponseWriter struct {
+	http.ResponseWriter
+	gz *gzip.Writer
+}
+
+func (g gzipResponseWriter) Write(b []byte) (int, error) { return g.gz.Write(b) }
+
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
+		if strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Add("Vary", "Accept-Encoding")
+			gz := gzip.NewWriter(w)
+			defer gz.Close()
+			next.ServeHTTP(gzipResponseWriter{ResponseWriter: w, gz: gz}, r)
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }

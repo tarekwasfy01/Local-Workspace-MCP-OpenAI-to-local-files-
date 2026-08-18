@@ -68,13 +68,9 @@ func resolvePath(root *RootConfig, relative string, mustExist bool) (string, err
 		probe = parent
 	}
 
-	resolvedPrefix, err := filepath.EvalSymlinks(probe)
+	resolvedPrefix, err := canonicalizeExistingPath(probe)
 	if err != nil {
 		return "", fmt.Errorf("symlink/junction resolution failed: %w", err)
-	}
-	resolvedPrefix, err = filepath.Abs(resolvedPrefix)
-	if err != nil {
-		return "", err
 	}
 	if !pathWithin(root.Canonical, filepath.Clean(resolvedPrefix)) {
 		return "", fmt.Errorf("path resolves outside allowed root")
@@ -92,11 +88,10 @@ func resolvePath(root *RootConfig, relative string, mustExist bool) (string, err
 		if _, err := os.Stat(resolved); err != nil {
 			return "", err
 		}
-		finalResolved, err := filepath.EvalSymlinks(resolved)
+		finalResolved, err := canonicalizeExistingPath(resolved)
 		if err != nil {
 			return "", err
 		}
-		finalResolved, _ = filepath.Abs(finalResolved)
 		if !pathWithin(root.Canonical, filepath.Clean(finalResolved)) {
 			return "", fmt.Errorf("path resolves outside allowed root")
 		}

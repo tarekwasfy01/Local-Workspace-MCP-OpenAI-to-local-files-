@@ -13,7 +13,10 @@ const legacyProtocol = "2025-06-18"
 
 type Server struct {
 	Config *Config
+	Engine *WorkspaceEngine
 }
+
+func NewServer(cfg *Config) *Server { return &Server{Config: cfg, Engine: NewWorkspaceEngine()} }
 
 type RPCRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -51,10 +54,12 @@ func (s *Server) HandleIndex(w http.ResponseWriter, r *http.Request) {
 func (s *Server) HandleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"ok":      true,
-		"name":    "local-workspace-mcp",
-		"version": version,
-		"roots":   len(s.Config.Roots),
+		"ok":        true,
+		"name":      "local-workspace-mcp",
+		"version":   version,
+		"roots":     len(s.Config.Roots),
+		"turbo":     true,
+		"agent_bus": true,
 	})
 }
 
@@ -88,7 +93,7 @@ func (s *Server) HandleMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<20)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		http.Error(w, "request too large or unreadable", http.StatusBadRequest)
@@ -185,7 +190,7 @@ func (s *Server) dispatch(r *http.Request, req RPCRequest, modern bool) (any, *R
 			"protocolVersion": selected,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
 			"serverInfo":      map[string]any{"name": "local-workspace-mcp", "version": version},
-			"instructions":    "Operate only inside configured roots. Prefer read operations before writes. Deletion and command execution may be disabled by policy.",
+			"instructions":    "Operate only inside configured roots. For coding work prefer project_snapshot, smart_search/project_search_and_read, read_symbol, batch_tools, replace_many/apply_patch_set and apply_and_validate to minimize MCP roundtrips. Use agent_job_* tools for file-based multi-chat collaboration. Deletion and command execution may be disabled by policy.",
 		}, nil
 	case "ping":
 		if modern {
