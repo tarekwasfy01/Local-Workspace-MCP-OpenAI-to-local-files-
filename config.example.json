@@ -1,0 +1,16 @@
+{
+  "listen": "127.0.0.1:8765",
+  "mcp_path": "/mcp",
+  "max_read_bytes": 1048576,
+  "max_write_bytes": 4194304,
+  "backup_before_overwrite": true,
+  "audit_log": "logs/audit.log",
+  "permissions": {
+    "read": true,
+    "write": true,
+    "copy_move": true,
+    "delete": false,
+    "run_commands": false
+  },
+  "roots": []
+}

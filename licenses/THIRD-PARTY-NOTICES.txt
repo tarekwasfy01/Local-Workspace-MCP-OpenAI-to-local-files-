@@ -1,0 +1,13 @@
+Local Workspace MCP + Secure MCP Tunnel
+Third-Party Notices
+
+Embedded component:
+OpenAI tunnel-client
+Upstream: https://github.com/openai/tunnel-client
+License: Apache License 2.0
+
+The tunnel-client binary embedded in this build was supplied in the user's
+Local-Workspace-MCP-Go package. The upstream OpenAI project identifies the
+software as licensed under Apache License 2.0.
+
+Local Workspace MCP source is licensed under the MIT License in ../LICENSE.

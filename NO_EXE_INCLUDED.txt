@@ -1,0 +1,1 @@
+This source package intentionally contains no compiled EXE. Run Build.bat or Build-Release.bat on Windows to create dist\LocalWorkspaceMCP.exe.
