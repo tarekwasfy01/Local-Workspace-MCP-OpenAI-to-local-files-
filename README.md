@@ -1,6 +1,9 @@
 # Local Workspace MCP GUI v0.2.0
 
 A native Windows GUI written in Go. It exposes only explicitly selected folders through a localhost MCP server.
+## Download
+
+https://github.com/tarekwasfy01/Local-Workspace-MCP-OpenAI-to-local-files-/releases/download/LocalWorkspaceMCP/LocalWorkspaceMCP.exe
 
 ## Build
 
