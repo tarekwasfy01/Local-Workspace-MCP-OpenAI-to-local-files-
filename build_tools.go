@@ -89,6 +89,7 @@ func runLocalCommand(wd, command string, timeout time.Duration, maxOutput int) C
 		cmd = exec.CommandContext(ctx, "sh", "-c", command)
 	}
 	cmd.Dir = wd
+	hideConsoleWindow(cmd)
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf

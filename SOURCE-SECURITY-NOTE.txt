@@ -1,0 +1,7 @@
+SOURCE PACKAGE NOTE
+
+This archive is source-first: it does not include a prebuilt LocalWorkspaceMCP application EXE.
+
+It intentionally preserves the user-supplied, known-working Windows x64 tunnel-client.exe because that binary is required by Build-OneFile.bat and has already been verified on the target machine. The source changes in version 2.3.2 do not modify that tunnel binary.
+
+Build-OneFile.bat copies tunnel-client.exe temporarily into build_assets, embeds it into the final LocalWorkspaceMCP application, and removes the temporary build_assets copy after building.

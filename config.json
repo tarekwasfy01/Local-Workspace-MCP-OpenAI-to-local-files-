@@ -29,8 +29,9 @@
     "enable_api_agents": false,
     "api_key_protected": "",
     "model": "gpt-5.6-luna",
-    "max_agents": 4,
+    "max_agents": 2,
     "max_output_tokens": 4000,
-    "max_total_output_tokens": 16000
+    "max_total_output_tokens": 8000,
+    "worker_backend": "webview"
   }
 }

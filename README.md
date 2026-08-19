@@ -362,3 +362,64 @@ The application includes bundled third-party components; their license texts/not
 ## Disclaimer
 
 Local Workspace MCP Turbo is an independent project and is not an official OpenAI product.
+
+## One-click ChatGPT worker WebViews
+
+The Windows GUI now includes **Create Workers**. One click opens the configured number of visible Microsoft Edge WebView2 worker windows. Each window uses the same persistent WebView2 profile, so after the first normal ChatGPT sign-in the session can be reused.
+
+Each worker window automatically waits for the ChatGPT composer, inserts the Agent Bus bootstrap prompt and clicks Send once. The injected script does **not** read assistant messages or export ChatGPT output; worker results still travel only through the MCP Agent Bus files/tools.
+
+The bootstrap prompt tells the worker to call `agent_worker_start`, which automatically finds the newest job with a pending task and atomically claims exactly one task. The worker completes it and returns its result through `agent_task_submit`.
+
+The DOM selectors are intentionally defensive but ChatGPT UI markup can change. If the composer/send controls change in the future, update `worker_webview_windows.go`. If WebView2 cannot be created, the launcher falls back to opening a normal visible ChatGPT browser window and puts the worker instruction on the clipboard.
+
+The build script resolves `github.com/jchv/go-webview2@master`; therefore the first source build needs Internet access for Go module resolution. The WebView2 binding is pure Go and uses the Microsoft Edge WebView2 Runtime on Windows.
+
+## Agent Bus v2.2: automatic main-chat orchestration
+
+The server embeds `AGENT-BUS-INSTRUCTIONS.txt` and publishes it as `mcp://local-workspace/AGENT-BUS-INSTRUCTIONS.txt`. MCP initialization returns the same bootstrap as server instructions, and the first root-list call also carries it. This teaches the main ChatGPT the worker protocol automatically.
+
+Main-chat high-level tools:
+
+- `agent_bus_bootstrap`
+- `agent_workers_launch`
+- `agent_workers_status`
+- `agent_workers_collect`
+
+`agent_workers_launch` can use `api`, `webview`, or `hybrid` workers. API workers run through the Responses API without ChatGPT WebView login and can use controlled local workspace search/read/write/replace/build/test tools. WebView workers remain available as the ChatGPT-session fallback. Hybrid prefers enabled API workers and falls back to WebView.
+
+### Worker launch defaults
+
+The default worker backend is now **WebView** with **2 workers**. Worker windows are started with an 8-second stagger to avoid short request bursts. If WebView2 initialization fails, the launcher no longer fails silently: it opens a normal visible ChatGPT browser window and copies the worker bootstrap prompt to the clipboard. API workers remain opt-in.
+
+## Automatic worker orchestration (v2.3)
+
+The preferred main-chat fast path is now `coding_parallel_start`. For a non-trivial coding request with independent concerns, the MCP tool description and bootstrap instruct the main ChatGPT to use this automatically even when the user never mentions workers.
+
+`coding_parallel_start` creates the file-based coding job and launches its workers in one MCP round-trip. The default is two workers to reduce short request bursts. Repeated launches of the same job are suppressed for 90 seconds unless `force=true` is explicitly requested through `agent_workers_launch`.
+
+WebView workers receive the exact `job_id` in their bootstrap prompt and call `agent_worker_start(root, job_id)`, preventing them from accidentally claiming work from another concurrent job. Invalid/missing worker backend configuration falls back to `webview`.
+
+
+## MCP root discovery reliability
+
+Version 2.3.2 fixes a GUI-runtime initialization bug that could panic on the first `list_allowed_roots` call and surface in ChatGPT only as an internal `ExceptionGroup`. The GUI now constructs the MCP server through `NewServer`, root discovery is intentionally stateless/minimal, agent launch maps are initialized defensively, and `Test-Server.bat` verifies the full Turbo/Agent tool count plus a real `list_allowed_roots` call before reconnecting ChatGPT.
+
+
+## Worker WebView app mention
+
+WebView workers activate the connected `LocalMCPServer` app through ChatGPT's visible `@` app picker before sending the worker bootstrap. The launcher types `@LocalMCPServer`, selects the matching visible app suggestion, then appends the worker instruction. If the app suggestion is unavailable, the launcher does not send a plain-text fallback.
+
+
+## Always Workers + embedded worker views (v2.4.0)
+
+- **ChatGPT Login** opens one large standalone WebView2 window using the exact persistent profile used by workers. Sign in once; all embedded workers reuse that session.
+- **Always Workers:** every code/project change, including follow-up edits and fixes, must go through `coding_parallel_start`. The main chat only monitors, collects and validates; it never implements, integrates or patches user-project code directly.
+- Worker tasks are atomically preassigned before launch, so each WebView owns a different `task_id` and unique `worker_id`.
+- Normal worker WebViews are compact and embedded side-by-side in the bottom of the main GUI, temporarily replacing the Activity log area.
+- A worker view closes automatically after its successful `agent_task_submit`; when the last worker closes, the Activity log returns.
+- MCP command/build/test/Git/shell/tunnel helper processes are started with hidden Windows console flags, so `cmd.exe` windows do not flash during normal MCP use.
+- WebView workers are atomically preassigned unique worker IDs and different task IDs before their windows open.
+- `agent_worker_start` now officially accepts `job_id` in its MCP schema and returns the preassigned task for that worker.
+- While any worker task is pending/working, the main-chat contract is orchestration-only: do not duplicate implementation. `agent_workers_collect` defers partial collection until workers finish.
+- Automatic coding tasks now ask workers to make concrete, non-overlapping implementation/test/integration changes instead of returning advisory analysis only.

@@ -1,0 +1,47 @@
+LOCAL WORKSPACE MCP TURBO — ALWAYS WORKERS CONTRACT
+
+This MCP server runs in ALWAYS WORKERS mode for coding/project changes.
+
+MANDATORY MAIN-CHAT RULE
+For EVERY user request that creates, edits, fixes, refactors, extends, ports, packages, configures, or otherwise changes code/project files, the main ChatGPT MUST delegate implementation through coding_parallel_start. This applies to first requests and follow-up requests alike, including phrases such as "continue", "also add", "fix this", "change that", "build more", or "one more thing". Do not wait for the user to mention workers.
+
+MAIN CHAT IS MONITOR + VALIDATOR ONLY
+1. Call coding_parallel_start before performing implementation work.
+2. Once a job is launched, do not use write/replace/patch/move/delete implementation tools in the main chat.
+3. While tasks are pending/working, only monitor with agent_workers_status and inspect read-only context when useful.
+4. After workers finish, call agent_workers_collect.
+5. Do NOT integrate, merge, patch, rewrite or resolve implementation conflicts in the main chat. Workers already write the real shared workspace.
+6. Validate the real shared workspace with read/search/git_status_diff/build_project/run_tests/parallel_checks as appropriate.
+7. If validation finds a bug, conflict, missing feature, integration issue, or packaging problem, DO NOT patch it in the main chat. Create a NEW coding_parallel_start fix/integration job and let workers fix it.
+8. Main may finish only when worker jobs are done and validation is satisfactory.
+9. Even a small coding change should use workers: one implementation worker and one validation/regression worker by default.
+
+DISTINCT WORKER OWNERSHIP
+- Tasks are atomically reserved before worker WebViews open.
+- Every launched WebView has a unique worker_id and a different task_id.
+- agent_worker_start returns that worker's preassigned task.
+- A worker must stop if the returned task_id differs from its reservation.
+- Every worker owns exactly one task and must never claim a second task.
+
+WORKER RULES
+- Call agent_worker_start immediately with the root, job_id and worker_id supplied by the launcher.
+- Read the complete returned task and shared context.
+- Make concrete changes in the real shared workspace for exactly that task.
+- Avoid duplicating another worker's concern or rewriting unrelated files.
+- Run focused tests when practical.
+- Finish with agent_task_submit using the returned job_id, task_id and worker_id.
+- After successful submission the embedded worker WebView closes automatically.
+
+WEBVIEW UX
+- The GUI ChatGPT Login button opens one large standalone WebView using the persistent worker profile. Sign in there once.
+- Normal worker WebViews are compact and embedded side-by-side in the bottom Worker area of the main GUI.
+- Active workers temporarily replace the Activity log area. When the last worker closes, the normal Activity log returns.
+- Worker output is not scraped from ChatGPT; results travel through MCP Agent Bus files.
+
+BACKENDS
+- webview: embedded ChatGPT worker views with the persistent WebView2 profile.
+- api: OpenAI Responses API workers; separately billed API usage.
+- hybrid: API when enabled/usable, otherwise WebView.
+
+RESULT STORAGE
+Jobs are stored under .mcp-agents/jobs/<job_id>/ with manifest, task files, shared context and result files.

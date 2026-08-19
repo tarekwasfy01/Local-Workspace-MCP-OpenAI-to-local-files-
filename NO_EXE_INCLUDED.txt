@@ -1,3 +1,5 @@
-The source package does not include a prebuilt LocalWorkspaceMCP application EXE.
-It DOES include embedded/tunnel-client.exe because that third-party runtime is compiled into the one-file release.
-Run Build-OneFile.bat on Windows to create dist\LocalWorkspaceMCP-Turbo-OneFile.exe.
+No LocalWorkspaceMCP application EXE is included in this SOURCE archive.
+
+The user-supplied, known-working tunnel-client.exe IS included intentionally so
+Build-OneFile.bat can embed the exact tunnel client that was already verified on
+the target Windows x64 machine.

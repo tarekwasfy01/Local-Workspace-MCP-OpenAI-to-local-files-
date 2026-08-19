@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -36,7 +35,7 @@ func NewShellSessionManager() *ShellSessionManager {
 func (m *ShellSessionManager) Start(root, workDir string) (*ShellSession, error) {
 	c := exec.Command("cmd.exe", "/D", "/Q", "/K")
 	c.Dir = workDir
-	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	hideConsoleWindow(c)
 	stdout, err := c.StdoutPipe()
 	if err != nil {
 		return nil, err

@@ -37,7 +37,7 @@ func ToolDefinitions(cfg *Config) []map[string]any {
 	rootProp := map[string]any{"type": "string", "description": "Configured root name returned by list_allowed_roots."}
 	pathProp := map[string]any{"type": "string", "description": "Path relative to the selected root. Absolute paths and .. traversal are rejected."}
 	tools := []map[string]any{
-		{"name": "list_allowed_roots", "title": "List allowed roots", "description": "List the explicitly configured filesystem roots and whether each is read-only or read-write.", "inputSchema": schema(map[string]any{}), "annotations": rwAnnotations(true, false)},
+		{"name": "list_allowed_roots", "title": "List allowed roots", "description": "List the explicitly configured filesystem roots and whether each is read-only or read-write.", "inputSchema": schema(map[string]any{}), "outputSchema": schema(map[string]any{"roots": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}, "mode": map[string]any{"type": "string", "enum": []string{"readonly", "readwrite"}}}, "required": []string{"name", "mode"}, "additionalProperties": false}}, "permissions": map[string]any{"type": "object", "properties": map[string]any{"read": map[string]any{"type": "boolean"}, "write": map[string]any{"type": "boolean"}, "copy_move": map[string]any{"type": "boolean"}, "delete": map[string]any{"type": "boolean"}, "run_commands": map[string]any{"type": "boolean"}}, "required": []string{"read", "write", "copy_move", "delete", "run_commands"}, "additionalProperties": false}}, "roots", "permissions"), "annotations": rwAnnotations(true, false)},
 		{"name": "stat_path", "title": "Stat path", "description": "Read metadata for one file or directory inside an allowed root.", "inputSchema": schema(map[string]any{"root": rootProp, "path": pathProp}, "root", "path"), "annotations": rwAnnotations(true, false)},
 		{"name": "list_directory", "title": "List directory", "description": "List entries in a directory inside an allowed root. Use this to inspect project structure before reading or editing files.", "inputSchema": schema(map[string]any{"root": rootProp, "path": pathProp, "recursive": map[string]any{"type": "boolean"}, "max_depth": map[string]any{"type": "integer", "minimum": 0, "maximum": 20}}, "root", "path"), "annotations": rwAnnotations(true, false)},
 		{"name": "search_files", "title": "Search files", "description": "Search filenames/relative paths and optionally UTF-8 text contents inside an allowed root. Results are capped.", "inputSchema": schema(map[string]any{"root": rootProp, "path": pathProp, "query": map[string]any{"type": "string"}, "content_query": map[string]any{"type": "string"}, "max_results": map[string]any{"type": "integer", "minimum": 1, "maximum": 200}}, "root", "path", "query"), "annotations": rwAnnotations(true, false)},
@@ -83,8 +83,14 @@ func ToolDefinitions(cfg *Config) []map[string]any {
 		map[string]any{"name": "shell_session_exec", "title": "Run command in persistent shell", "description": "Execute a command in an existing persistent shell session and wait for a private completion marker.", "inputSchema": schema(map[string]any{"session_id": map[string]any{"type": "string"}, "command": map[string]any{"type": "string"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 1800}}, "session_id", "command"), "annotations": rwAnnotations(false, true)},
 		map[string]any{"name": "shell_session_stop", "title": "Stop persistent shell", "description": "Stop a persistent local command session.", "inputSchema": schema(map[string]any{"session_id": map[string]any{"type": "string"}}, "session_id"), "annotations": rwAnnotations(false, true)},
 		map[string]any{"name": "apply_and_validate", "title": "Apply edits and validate", "description": "Apply a multi-file patch set, run build/test or supplied validation commands, and optionally roll back automatically when validation fails.", "inputSchema": schema(map[string]any{"root": rootProp, "path": pathProp, "operations": map[string]any{"type": "array", "items": patchItem}, "validation_commands": stringArray, "include_tests": map[string]any{"type": "boolean"}, "parallel_validation": map[string]any{"type": "boolean"}, "rollback_on_failure": map[string]any{"type": "boolean"}, "continue_on_failure": map[string]any{"type": "boolean"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 1800}}, "root", "path", "operations"), "annotations": rwAnnotations(false, true)},
+		map[string]any{"name": "agent_bus_bootstrap", "title": "Read Agent Bus bootstrap", "description": "MAIN-CHAT BOOTSTRAP. Read the embedded AGENT-BUS-INSTRUCTIONS.txt. Use this when learning the worker protocol or whenever the main chat needs to recover the orchestration procedure.", "inputSchema": schema(map[string]any{}), "annotations": rwAnnotations(true, false)},
+		map[string]any{"name": "coding_parallel_start", "title": "Automatically parallelize a coding task", "description": "MANDATORY MAIN-CHAT ENTRY POINT for EVERY coding/project change, including follow-up changes and small edits, even when the user never mentions workers. Creates a job and launches distinct preassigned workers. The main chat is permanently monitor/validator only: never implement, integrate, patch, move or delete user-project code yourself. Collect after workers finish, validate read-only/build/test, and delegate every defect/conflict/integration fix through another coding_parallel_start job. Default 2 workers: implementation + validation.", "inputSchema": schema(map[string]any{"root": rootProp, "goal": map[string]any{"type": "string"}, "title": map[string]any{"type": "string"}, "project_path": pathProp, "workers": map[string]any{"type": "integer", "minimum": 2, "maximum": 8}, "backend": map[string]any{"type": "string", "enum": []string{"hybrid", "api", "webview"}}, "model": map[string]any{"type": "string"}}, "root", "goal"), "annotations": rwAnnotations(false, false)},
+		map[string]any{"name": "agent_workers_launch", "title": "Launch parallel workers", "description": "MAIN-CHAT ORCHESTRATOR. Launch workers for the newest or specified Agent Bus job. WebView workers are atomically preassigned different task IDs and unique worker IDs before their windows open. After launch, the main chat must not implement the worker-owned tasks; it should only observe status until worker execution ends, then collect/integrate/validate. backend=api uses billed Responses API; backend=webview uses visible ChatGPT WebView2 workers; hybrid prefers enabled API workers.", "inputSchema": schema(map[string]any{"root": rootProp, "job_id": map[string]any{"type": "string"}, "count": map[string]any{"type": "integer", "minimum": 1, "maximum": 8}, "backend": map[string]any{"type": "string", "enum": []string{"hybrid", "api", "webview"}}, "model": map[string]any{"type": "string"}, "force": map[string]any{"type": "boolean", "description": "Bypass the 90-second duplicate-launch guard. Use only for an intentional second worker wave."}}, "root"), "annotations": rwAnnotations(false, false)},
+		map[string]any{"name": "agent_workers_status", "title": "Worker orchestration status", "description": "MAIN-CHAT helper. Show the newest or specified Agent Bus job status. While any task is pending/working, treat workers as owners of implementation and do not duplicate their work in the main chat.", "inputSchema": schema(map[string]any{"root": rootProp, "job_id": map[string]any{"type": "string"}}, "root"), "annotations": rwAnnotations(true, false)},
+		map[string]any{"name": "agent_workers_collect", "title": "Collect worker results", "description": "MAIN-CHAT helper. Collect results only after all pending/working tasks finish. If workers are still active this tool deliberately returns workers_still_active rather than partial results. After collection the main chat remains validator-only: do not integrate, patch or resolve code conflicts directly. Validate the shared workspace; any defect or integration issue must be delegated through a new coding_parallel_start job.", "inputSchema": schema(map[string]any{"root": rootProp, "job_id": map[string]any{"type": "string"}, "merge": map[string]any{"type": "boolean"}}, "root"), "annotations": rwAnnotations(true, false)},
 		map[string]any{"name": "agent_job_create", "title": "Create multi-chat agent job", "description": "Create a file-based multi-agent job under .mcp-agents with independent task text files and a worker instruction. Other ChatGPT chats can claim tasks and submit results through MCP without browser scraping.", "inputSchema": schema(map[string]any{"root": rootProp, "title": map[string]any{"type": "string"}, "project_path": pathProp, "shared_context": map[string]any{"type": "string"}, "expected_workers": map[string]any{"type": "integer", "minimum": 1, "maximum": 32}, "tasks": map[string]any{"type": "array", "items": taskItem}}, "root", "title", "tasks"), "annotations": rwAnnotations(false, false)},
-		map[string]any{"name": "coding_job_create", "title": "Create parallel coding worker job", "description": "Turn one coding goal into 2-8 specialized file-based worker tasks (source scout, architecture, tests, review, performance and integration) and seed them with a local project snapshot. Intended for multiple normal ChatGPT chats or optional API workers.", "inputSchema": schema(map[string]any{"root": rootProp, "goal": map[string]any{"type": "string"}, "title": map[string]any{"type": "string"}, "project_path": pathProp, "workers": map[string]any{"type": "integer", "minimum": 2, "maximum": 8}}, "root", "goal"), "annotations": rwAnnotations(false, false)},
+		map[string]any{"name": "coding_job_create", "title": "Create parallel coding worker job", "description": "Create 2-8 concrete, non-overlapping implementation/validation tasks for one coding goal and seed them with a local project snapshot. Tasks are designed for real workspace changes, not advisory scouting. Main chat should normally use coding_parallel_start instead so job creation and launch happen together.", "inputSchema": schema(map[string]any{"root": rootProp, "goal": map[string]any{"type": "string"}, "title": map[string]any{"type": "string"}, "project_path": pathProp, "workers": map[string]any{"type": "integer", "minimum": 2, "maximum": 8}}, "root", "goal"), "annotations": rwAnnotations(false, false)},
+		map[string]any{"name": "agent_worker_start", "title": "Start this chat as a worker", "description": "AUTO-WORKER ENTRY POINT. Use immediately when an AUTO WORKER START prompt is received. If job_id and worker_id are supplied by the launcher, return that worker's already preassigned unique task; otherwise atomically claim one pending task. Work on exactly that one task, submit it, and never claim a second task in this chat.", "inputSchema": schema(map[string]any{"root": rootProp, "job_id": map[string]any{"type": "string"}, "worker_id": map[string]any{"type": "string"}, "stale_after_seconds": map[string]any{"type": "integer", "minimum": 60, "maximum": 86400}}, "root"), "annotations": rwAnnotations(false, false)},
 		map[string]any{"name": "agent_task_claim", "title": "Claim next agent task", "description": "Atomically claim the next pending task from a file-based agent job. Stale worker claims can be automatically released.", "inputSchema": schema(map[string]any{"root": rootProp, "job_id": map[string]any{"type": "string"}, "worker_id": map[string]any{"type": "string"}, "stale_after_seconds": map[string]any{"type": "integer", "minimum": 60, "maximum": 86400}}, "root", "job_id"), "annotations": rwAnnotations(false, false)},
 		map[string]any{"name": "agent_task_heartbeat", "title": "Agent task heartbeat", "description": "Refresh a worker claim while a ChatGPT worker is still handling its task.", "inputSchema": schema(map[string]any{"root": rootProp, "job_id": map[string]any{"type": "string"}, "task_id": map[string]any{"type": "string"}, "worker_id": map[string]any{"type": "string"}}, "root", "job_id", "task_id"), "annotations": rwAnnotations(false, false)},
 		map[string]any{"name": "agent_task_submit", "title": "Submit agent result", "description": "Write a worker result into the job mailbox and mark the claimed task complete or failed.", "inputSchema": schema(map[string]any{"root": rootProp, "job_id": map[string]any{"type": "string"}, "task_id": map[string]any{"type": "string"}, "worker_id": map[string]any{"type": "string"}, "result": map[string]any{"type": "string"}, "summary": map[string]any{"type": "string"}, "files": stringArray, "failed": map[string]any{"type": "boolean"}, "error": map[string]any{"type": "string"}}, "root", "job_id", "task_id", "result"), "annotations": rwAnnotations(false, false)},
@@ -94,6 +100,20 @@ func ToolDefinitions(cfg *Config) []map[string]any {
 		map[string]any{"name": "api_agents_parallel", "title": "Optional OpenAI API subagents", "description": "OPTIONAL/BILLED: run independent OpenAI Responses API tasks concurrently and return their outputs. Requires separately billed API access and must be enabled in config.", "inputSchema": schema(map[string]any{"tasks": map[string]any{"type": "array", "items": apiTaskItem}, "model": map[string]any{"type": "string"}, "max_agents": map[string]any{"type": "integer", "minimum": 1, "maximum": 16}, "max_output_tokens": map[string]any{"type": "integer", "minimum": 1}}, "tasks"), "annotations": rwAnnotations(false, false)},
 		map[string]any{"name": "api_agents_run_job", "title": "Run pending job tasks with API agents", "description": "OPTIONAL/BILLED: run the pending tasks of a file-based agent job through the OpenAI Responses API in parallel and write the outputs back into the same job mailbox.", "inputSchema": schema(map[string]any{"root": rootProp, "job_id": map[string]any{"type": "string"}, "model": map[string]any{"type": "string"}, "max_agents": map[string]any{"type": "integer", "minimum": 1, "maximum": 16}}, "root", "job_id"), "annotations": rwAnnotations(false, false)},
 	)
+	workerImplementationTools := map[string]bool{
+		"create_directory": true, "write_file": true, "replace_text": true, "copy_path": true, "move_path": true, "delete_path": true,
+		"write_files": true, "replace_many": true, "apply_patch_set": true, "apply_and_validate": true,
+		"shell_session_start": true, "shell_session_exec": true, "shell_session_stop": true,
+	}
+	for _, tool := range tools {
+		name, _ := tool["name"].(string)
+		if !workerImplementationTools[name] {
+			continue
+		}
+		desc, _ := tool["description"].(string)
+		tool["description"] = "ALWAYS-WORKERS ROLE: use this for implementation inside a worker task. The MAIN chat must not use this to implement a user's coding/change request; main must delegate via coding_parallel_start and remain monitor/validator only. " + desc
+	}
+
 	tools = append(tools,
 		map[string]any{"name": "candidate_parallel_validate", "title": "Validate competing patches in parallel", "description": "Create isolated temporary Git worktrees for up to 8 candidate patch sets, apply each candidate, run validation concurrently with Go goroutines, and recommend a successful candidate without modifying the original workspace.", "inputSchema": schema(map[string]any{"root": rootProp, "path": pathProp, "candidates": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}, "operations": map[string]any{"type": "array", "items": patchItem}}, "required": []string{"operations"}, "additionalProperties": false}}, "validation_commands": stringArray, "include_tests": map[string]any{"type": "boolean"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 1800}}, "root", "path", "candidates"), "annotations": rwAnnotations(false, true)},
 		map[string]any{"name": "affected_tests", "title": "Find likely affected tests", "description": "Use changed filenames and indexed code symbols to rank test files likely affected by the current edits, reducing unnecessary test runs.", "inputSchema": schema(map[string]any{"root": rootProp, "path": pathProp, "changed_files": stringArray}, "root"), "annotations": rwAnnotations(true, false)},
@@ -125,6 +145,10 @@ func (s *Server) CallTool(remote, name string, args map[string]any) (out map[str
 		entry.Path = p
 	}
 	defer func() {
+		if recovered := recover(); recovered != nil {
+			out = nil
+			err = fmt.Errorf("internal tool panic in %s: %v", name, recovered)
+		}
 		entry.OK = err == nil
 		if err != nil {
 			entry.Error = err.Error()
@@ -134,6 +158,11 @@ func (s *Server) CallTool(remote, name string, args map[string]any) (out map[str
 
 	switch name {
 	case "list_allowed_roots":
+		// Keep this foundational discovery call intentionally minimal. Agent Bus
+		// guidance is already provided by initialize.instructions and the
+		// AGENT-BUS-INSTRUCTIONS MCP resource. Mutating the first root result made
+		// root discovery unnecessarily stateful and previously exposed a nil-map
+		// initialization bug in the GUI server runtime.
 		return s.toolListRoots()
 	case "stat_path":
 		return s.toolStat(args)
@@ -205,10 +234,22 @@ func (s *Server) CallTool(remote, name string, args map[string]any) (out map[str
 		return s.toolShellStop(args)
 	case "apply_and_validate":
 		return s.toolApplyAndValidate(args)
+	case "agent_bus_bootstrap":
+		return s.toolAgentBusBootstrap(args)
+	case "coding_parallel_start":
+		return s.toolCodingParallelStart(args)
+	case "agent_workers_launch":
+		return s.toolAgentWorkersLaunch(args)
+	case "agent_workers_status":
+		return s.toolAgentWorkersStatus(args)
+	case "agent_workers_collect":
+		return s.toolAgentWorkersCollect(args)
 	case "agent_job_create":
 		return s.toolAgentJobCreate(args)
 	case "coding_job_create":
 		return s.toolCodingJobCreate(args)
+	case "agent_worker_start":
+		return s.toolAgentWorkerStart(args)
 	case "agent_task_claim":
 		return s.toolAgentTaskClaim(args)
 	case "agent_task_heartbeat":
@@ -830,6 +871,7 @@ func (s *Server) toolCommand(args map[string]any) (map[string]any, error) {
 		cmd = exec.CommandContext(ctx, "sh", "-c", command)
 	}
 	cmd.Dir = wd
+	hideConsoleWindow(cmd)
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf

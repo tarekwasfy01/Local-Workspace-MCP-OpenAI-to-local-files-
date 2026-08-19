@@ -40,6 +40,7 @@ type TurboConfig struct {
 
 type AgentConfig struct {
 	EnableAPIAgents      bool   `json:"enable_api_agents"`
+	WorkerBackend        string `json:"worker_backend"` // hybrid | api | webview
 	APIKeyProtected      string `json:"api_key_protected"`
 	Model                string `json:"model"`
 	MaxAgents            int    `json:"max_agents"`
@@ -73,7 +74,7 @@ func DefaultConfig() *Config {
 		Roots:                 []RootConfig{},
 		Tunnel:                TunnelConfig{ProfileName: "local-workspace-mcp"},
 		Turbo:                 TurboConfig{Enabled: true, MaxIndexFileBytes: 2 << 20, MaxIndexTotalBytes: 256 << 20, MaxBatchOperations: 32, MaxParallelism: 12},
-		Agents:                AgentConfig{EnableAPIAgents: false, Model: "gpt-5.6-luna", MaxAgents: 4, MaxOutputTokens: 4000, MaxTotalOutputTokens: 16000},
+		Agents:                AgentConfig{EnableAPIAgents: false, WorkerBackend: "webview", Model: "gpt-5.6-luna", MaxAgents: 2, MaxOutputTokens: 4000, MaxTotalOutputTokens: 8000},
 	}
 }
 
@@ -153,6 +154,11 @@ func cloneConfigPortable(c *Config) *Config {
 }
 
 func applyConfigDefaults(cfg *Config) {
+	backend := strings.ToLower(strings.TrimSpace(cfg.Agents.WorkerBackend))
+	if backend != "api" && backend != "webview" && backend != "hybrid" {
+		backend = "webview"
+	}
+	cfg.Agents.WorkerBackend = backend
 	if cfg.Turbo.MaxIndexFileBytes <= 0 {
 		cfg.Turbo.MaxIndexFileBytes = 2 << 20
 	}
@@ -169,7 +175,7 @@ func applyConfigDefaults(cfg *Config) {
 		cfg.Agents.Model = "gpt-5.6-luna"
 	}
 	if cfg.Agents.MaxAgents <= 0 {
-		cfg.Agents.MaxAgents = 4
+		cfg.Agents.MaxAgents = 2
 	}
 	if cfg.Agents.MaxOutputTokens <= 0 {
 		cfg.Agents.MaxOutputTokens = 4000

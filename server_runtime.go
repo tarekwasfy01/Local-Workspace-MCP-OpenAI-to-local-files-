@@ -45,7 +45,8 @@ func (r *ServerRuntime) Start(cfg *Config, logger func(string)) error {
 		return err
 	}
 
-	toolServer := &Server{Config: prepared, Engine: r.engine}
+	toolServer := NewServer(prepared)
+	toolServer.Engine = r.engine
 	mux := http.NewServeMux()
 	mux.HandleFunc(prepared.MCPPath, toolServer.HandleMCP)
 	mux.HandleFunc("/health", toolServer.HandleHealth)

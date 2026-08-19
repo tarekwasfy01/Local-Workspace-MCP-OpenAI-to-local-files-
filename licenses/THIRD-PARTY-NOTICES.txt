@@ -11,3 +11,10 @@ Local-Workspace-MCP-Go package. The upstream OpenAI project identifies the
 software as licensed under Apache License 2.0.
 
 Local Workspace MCP source is licensed under the MIT License in ../LICENSE.
+
+
+Component: go-webview2
+Upstream: https://github.com/jchv/go-webview2
+License: MIT
+Copyright (c) 2020 John Chadwick; portions Copyright (c) 2017 Serge Zaitsev
+See go-webview2-MIT.txt.

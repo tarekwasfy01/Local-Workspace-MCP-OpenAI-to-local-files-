@@ -132,6 +132,25 @@ func claimAgentTask(root *RootConfig, jobID, workerID string, staleAfter time.Du
 		workerID = randomID("worker_")
 	}
 	now := time.Now()
+	// A WebView worker may be preassigned by the orchestrator before its chat
+	// opens. If this exact worker already owns a live task, return that task
+	// instead of claiming a second pending one. This makes assignments stable
+	// and guarantees one distinct task per launched worker.
+	if workerID != "" {
+		for i := range m.Tasks {
+			t := &m.Tasks[i]
+			if t.Status == "working" && t.ClaimedBy == workerID {
+				t.HeartbeatAt = now
+				m.UpdatedAt = now
+				if err := writeJSONAtomic(filepath.Join(dir, "manifest.json"), m); err != nil {
+					return nil, err
+				}
+				taskBytes, _ := os.ReadFile(filepath.Join(dir, t.ID+"-task.txt"))
+				contextBytes, _ := os.ReadFile(filepath.Join(dir, "shared-context.txt"))
+				return map[string]any{"job_id": jobID, "task_id": t.ID, "worker_id": workerID, "title": t.Title, "task": string(taskBytes), "shared_context": string(contextBytes), "preassigned": true}, nil
+			}
+		}
+	}
 	for i := range m.Tasks {
 		t := &m.Tasks[i]
 		if t.Status == "working" && staleAfter > 0 && !t.HeartbeatAt.IsZero() && now.Sub(t.HeartbeatAt) > staleAfter {
@@ -238,7 +257,11 @@ func agentJobStatus(root *RootConfig, jobID string) (map[string]any, error) {
 	for _, t := range m.Tasks {
 		counts[t.Status]++
 	}
-	return map[string]any{"manifest": m, "counts": counts, "job_path": filepath.ToSlash(relDisplay(root, dir))}, nil
+	out := map[string]any{"manifest": m, "counts": counts, "job_path": filepath.ToSlash(relDisplay(root, dir))}
+	if b, readErr := os.ReadFile(filepath.Join(dir, "api-worker-launch-error.txt")); readErr == nil && len(b) > 0 {
+		out["api_worker_launch_error"] = strings.TrimSpace(string(b))
+	}
+	return out, nil
 }
 
 func agentJobResults(root *RootConfig, jobID string, merge bool) (map[string]any, error) {

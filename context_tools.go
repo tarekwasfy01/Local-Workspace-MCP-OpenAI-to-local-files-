@@ -161,7 +161,7 @@ func (s *Server) toolCodingJobCreate(args map[string]any) (map[string]any, error
 		return nil, fmt.Errorf("goal is required")
 	}
 	projectPath := strArg(args, "project_path")
-	workers := intArg(args, "workers", 4)
+	workers := intArg(args, "workers", 2)
 	if workers < 2 {
 		workers = 2
 	}
@@ -174,17 +174,17 @@ func (s *Server) toolCodingJobCreate(args map[string]any) (map[string]any, error
 	if snapshot != nil {
 		shared += fmt.Sprintf("Project snapshot: project_kind=%v, suggested_build=%v, suggested_test=%v, key_files=%v\n", snapshot["project_kind"], snapshot["suggested_build"], snapshot["suggested_test"], snapshot["key_files"])
 	}
-	shared += "\nUse the Local Workspace MCP tools to inspect the real project. Keep results concise, cite exact paths/symbols, and do not duplicate another worker's role. Submit the final result through agent_task_submit.\n"
+	shared += "\nUse the Local Workspace MCP tools to inspect and modify the real project. Every worker owns a different task and should make concrete changes for that task. Do not duplicate another worker's role or rewrite files outside your concern unless required for correctness. Submit the final result through agent_task_submit.\n"
 
 	templates := []AgentTaskSpec{
-		{"Source scout", "Inspect the existing implementation relevant to the goal. Identify exact files, symbols, call paths, UI bindings/configuration points, dependencies, and current tests. Do not modify source. Return the smallest useful context map."},
-		{"Implementation architect", "Design a minimal, robust implementation for the goal that fits the existing architecture. Inspect the source first. Return concrete file/symbol changes, interfaces/data flow, compatibility concerns, and a patch strategy. Do not claim changes were applied."},
-		{"Tests and build", "Inspect the project tests/build system for this goal. Identify affected tests and missing regression tests, propose exact test cases, and note build/runtime dependencies or likely compiler issues. Do not modify source."},
-		{"Reviewer and risk", "Independently review the goal against the existing code. Look for regressions, security/safety concerns, performance issues, licensing/dependency concerns, duplication, and simpler alternatives. Return actionable review notes."},
-		{"Performance specialist", "Inspect performance-sensitive paths related to the goal. Propose concurrency, caching, batching, I/O, and latency improvements that preserve correctness. Distinguish measured/source-backed findings from optional optimizations."},
-		{"Integration specialist", "Inspect all integration surfaces that may need the feature: GUI/dropdowns, configuration, MCP/tool schemas, docs, packaging, tests, build/release. Return an end-to-end checklist with exact paths."},
-		{"Compatibility specialist", "Check backwards compatibility, Windows behavior, path/encoding issues, existing configuration migration, and failure/fallback behavior relevant to the goal. Return concrete edge cases and mitigations."},
-		{"Final synthesis reviewer", "Inspect the project independently and produce a concise acceptance checklist for the goal: required behavior, files/symbols likely involved, tests that must pass, and conditions that should block release."},
+		{"Core implementation", "Implement the primary source-code portion of the goal in the real workspace. Inspect the existing architecture first, then make concrete production-code changes. Own the core/domain/model/service files needed for the feature. Do not edit tests, README, packaging, or UI files unless absolutely required. Run focused checks for the files you change and submit the exact changed paths."},
+		{"Tests and validation", "Implement the regression/unit/integration tests required for the goal and repair test-only support code as needed. Prefer test files and fixtures; avoid editing production files owned by the Core implementation worker unless a test proves a small compatibility fix is required. Run the relevant test suite and submit exact changed paths and results."},
+		{"Persistence and data paths", "Implement storage, serialization, import/export, migration, parsing, database, filesystem, or configuration parts of the goal that are applicable. Work in the corresponding persistence/data files and avoid UI/tests/core files owned by other workers unless the task cannot be completed otherwise. If the goal has no persistence concern, implement the closest independent backend/data concern instead."},
+		{"CLI or GUI integration", "Implement the user-facing CLI/GUI/menu/command/binding layer required by the goal. Work primarily in UI/CLI/controller files and wire the already-existing backend interfaces rather than duplicating core logic. Avoid tests, persistence internals and unrelated core files."},
+		{"Search, filtering and domain utilities", "Implement independent search/filter/statistics/query/domain-utility functionality relevant to the goal. Keep the work isolated to suitable helper/service files where possible. Do not duplicate another worker's core implementation."},
+		{"Robustness and compatibility", "Implement concrete error handling, validation, edge-case, Windows/path/encoding/concurrency/compatibility fixes needed for the goal. Prefer isolated compatibility/helper files. Run focused validation and report exact changes."},
+		{"Docs, packaging and release integration", "Implement README/documentation, build/release/package/config examples, licenses/notices and packaging integration needed by the goal. Do not rewrite production implementation owned by other workers. Validate the build/release metadata you touch."},
+		{"Independent integration fixes", "Inspect the current worker-visible workspace state after other work has begun and implement only missing integration glue or small non-overlapping fixes required for the goal. Do not replace another worker's implementation. Run focused validation and submit exact paths."},
 	}
 	tasks := append([]AgentTaskSpec(nil), templates[:workers]...)
 	title := strArg(args, "title")
@@ -199,6 +199,6 @@ func (s *Server) toolCodingJobCreate(args map[string]any) (map[string]any, error
 		return nil, err
 	}
 	result["goal"] = goal
-	result["worker_instruction"] = "In each additional ChatGPT chat: use this MCP server, call agent_jobs_list, claim the next free task with agent_task_claim, complete only that task, then send the result with agent_task_submit."
+	result["worker_instruction"] = "Workers are preassigned distinct tasks. Each worker must enter through agent_worker_start with its job_id/worker_id, implement exactly that returned task, and finish with agent_task_submit. The main chat never implements or integrates user code; it only monitors, collects and validates. Any failed validation or integration/conflict issue must be delegated through a new coding_parallel_start job."
 	return result, nil
 }

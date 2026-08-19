@@ -4,6 +4,7 @@ package main
 
 import (
 	"compress/gzip"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"net/http"
@@ -28,6 +29,8 @@ const (
 	WS_OVERLAPPEDWINDOW = 0x00CF0000
 	WS_VISIBLE          = 0x10000000
 	WS_CHILD            = 0x40000000
+	WS_CLIPSIBLINGS     = 0x04000000
+	WS_CLIPCHILDREN     = 0x02000000
 	WS_TABSTOP          = 0x00010000
 	WS_BORDER           = 0x00800000
 	WS_VSCROLL          = 0x00200000
@@ -101,6 +104,8 @@ const (
 	ID_AGENT_COUNT     = 1072
 	ID_AGENT_MODEL     = 1073
 	ID_OPEN_WORKERS    = 1074
+	ID_AGENT_BACKEND   = 1077
+	ID_CHATGPT_LOGIN   = 1078
 )
 
 var (
@@ -192,39 +197,48 @@ type GUIApp struct {
 	tunnel     *TunnelRuntime
 	generation uint64
 
-	hwnd          uintptr
-	titleLabel    uintptr
-	status        uintptr
-	shareGroup    uintptr
-	permGroup     uintptr
-	serverGroup   uintptr
-	activityGroup uintptr
-	tunnelGroup   uintptr
-	agentGroup    uintptr
-	tunnelStatus  uintptr
-	tunnelIDEdit  uintptr
-	apiKeyEdit    uintptr
-	startTunnel   uintptr
-	agentEnableCB uintptr
-	agentAPIKey   uintptr
-	agentCountBtn uintptr
-	agentModel    uintptr
-	turboStatus   uintptr
-	endpointLabel uintptr
-	roots         uintptr
-	removeBtn     uintptr
-	toggleBtn     uintptr
-	readCB        uintptr
-	writeCB       uintptr
-	copyMoveCB    uintptr
-	deleteCB      uintptr
-	commandCB     uintptr
-	backupCB      uintptr
-	endpoint      uintptr
-	startStop     uintptr
-	logBox        uintptr
+	hwnd            uintptr
+	titleLabel      uintptr
+	status          uintptr
+	shareGroup      uintptr
+	permGroup       uintptr
+	serverGroup     uintptr
+	activityGroup   uintptr
+	workerAreaGroup uintptr
+	workerPanel     uintptr
+	tunnelGroup     uintptr
+	agentGroup      uintptr
+	tunnelStatus    uintptr
+	tunnelIDEdit    uintptr
+	apiKeyEdit      uintptr
+	startTunnel     uintptr
+	agentEnableCB   uintptr
+	agentAPIKey     uintptr
+	agentCountBtn   uintptr
+	agentBackendBtn uintptr
+	chatGPTLoginBtn uintptr
+	agentModel      uintptr
+	turboStatus     uintptr
+	endpointLabel   uintptr
+	roots           uintptr
+	removeBtn       uintptr
+	toggleBtn       uintptr
+	readCB          uintptr
+	writeCB         uintptr
+	copyMoveCB      uintptr
+	deleteCB        uintptr
+	commandCB       uintptr
+	backupCB        uintptr
+	endpoint        uintptr
+	startStop       uintptr
+	logBox          uintptr
 
 	opMu sync.Mutex
+
+	workerMu      sync.Mutex
+	workerWindows map[string]uintptr
+	workerTitles  map[string]string
+	workerOrder   []string
 }
 
 var app *GUIApp
@@ -245,7 +259,10 @@ func main() {
 		messageBox(0, "Local Workspace MCP", "Could not load configuration:\r\n\r\n"+err.Error(), MB_OK|MB_ICONERROR)
 		return
 	}
-	app = &GUIApp{cfg: cfg, configPath: *configPath, runtime: NewServerRuntime(), tunnel: NewTunnelRuntime()}
+	app = &GUIApp{
+		cfg: cfg, configPath: *configPath, runtime: NewServerRuntime(), tunnel: NewTunnelRuntime(),
+		workerWindows: map[string]uintptr{}, workerTitles: map[string]string{},
+	}
 	if err := createMainWindow(); err != nil {
 		messageBox(0, "Local Workspace MCP", err.Error(), MB_OK|MB_ICONERROR)
 		return
@@ -253,7 +270,7 @@ func main() {
 	app.refreshRootList()
 	app.syncPermissionChecks()
 	app.setRuntimeStatus()
-	app.appendLog("Turbo MCP ready. Batch I/O, RAM index, code symbols, Git/build/test, persistent shells and multi-chat agent jobs are available.")
+	app.appendLog(fmt.Sprintf("Turbo MCP ready. %d MCP tools exposed. Batch I/O, RAM index, code symbols, Git/build/test, persistent shells and multi-chat agent jobs are available.", len(ToolDefinitions(cfg))))
 	go app.autoDetectTunnel(false)
 
 	pShowWindow.Call(app.hwnd, SW_SHOW)
@@ -342,6 +359,8 @@ func (a *GUIApp) createControls() {
 	a.tunnelGroup = createControl("BUTTON", "Secure MCP Tunnel", WS_CHILD|WS_VISIBLE|BS_GROUPBOX, 0, 0)
 	a.agentGroup = createControl("BUTTON", "Turbo / multi-agent", WS_CHILD|WS_VISIBLE|BS_GROUPBOX, 0, 0)
 	a.activityGroup = createControl("BUTTON", "Activity", WS_CHILD|WS_VISIBLE|BS_GROUPBOX, 0, 0)
+	a.workerAreaGroup = createControl("BUTTON", "Active workers", WS_CHILD|BS_GROUPBOX, 0, 0)
+	a.workerPanel = createControl("STATIC", "", WS_CHILD|WS_CLIPCHILDREN|WS_CLIPSIBLINGS, 0, 0)
 	a.titleLabel = createControl("STATIC", "Local Workspace MCP Turbo", WS_CHILD|WS_VISIBLE, 0, 0)
 	a.status = createControl("STATIC", "Stopped", WS_CHILD|WS_VISIBLE, 0, 0)
 	a.roots = createControl("LISTBOX", "", WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|WS_BORDER, WS_EX_CLIENTEDGE, ID_ROOTS)
@@ -374,14 +393,16 @@ func (a *GUIApp) createControls() {
 	a.agentEnableCB = createControl("BUTTON", "Enable optional API subagents (billed separately)", WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_AUTOCHECKBOX, 0, ID_AGENT_ENABLE)
 	agentPlain, _ := unprotectSecret(a.cfg.Agents.APIKeyProtected)
 	a.agentAPIKey = createControl("EDIT", agentPlain, WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER|ES_AUTOHSCROLL|ES_PASSWORD, WS_EX_CLIENTEDGE, ID_AGENT_API_KEY)
-	a.agentCountBtn = createControl("BUTTON", fmt.Sprintf("API workers: %d", a.cfg.Agents.MaxAgents), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 0, ID_AGENT_COUNT)
+	a.agentCountBtn = createControl("BUTTON", fmt.Sprintf("Workers: %d", a.cfg.Agents.MaxAgents), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 0, ID_AGENT_COUNT)
 	a.agentModel = createControl("EDIT", a.cfg.Agents.Model, WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER|ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, ID_AGENT_MODEL)
+	a.agentBackendBtn = createControl("BUTTON", "Backend: "+strings.Title(a.cfg.Agents.WorkerBackend), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 0, ID_AGENT_BACKEND)
+	a.chatGPTLoginBtn = createControl("BUTTON", "ChatGPT Login", WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 0, ID_CHATGPT_LOGIN)
 	a.turboStatus = createControl("STATIC", "Turbo: indexed batch I/O + parallel build/test + multi-chat agent bus", WS_CHILD|WS_VISIBLE, 0, 0)
-	createControl("BUTTON", "Open Worker Chats", WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 0, ID_OPEN_WORKERS)
+	createControl("BUTTON", "Create Workers", WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 0, ID_OPEN_WORKERS)
 	a.logBox = createControl("EDIT", "", WS_CHILD|WS_VISIBLE|WS_VSCROLL|WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY, WS_EX_CLIENTEDGE, ID_LOG)
 
 	// Apply standard GUI font to every direct child we created.
-	handles := []uintptr{a.titleLabel, a.status, a.shareGroup, a.permGroup, a.serverGroup, a.tunnelGroup, a.agentGroup, a.activityGroup, a.endpointLabel, a.roots, a.removeBtn, a.toggleBtn, a.readCB, a.writeCB, a.copyMoveCB, a.deleteCB, a.commandCB, a.backupCB, a.endpoint, a.startStop, a.tunnelStatus, a.tunnelIDEdit, a.apiKeyEdit, a.startTunnel, a.agentEnableCB, a.agentAPIKey, a.agentCountBtn, a.agentModel, a.turboStatus, a.logBox}
+	handles := []uintptr{a.titleLabel, a.status, a.shareGroup, a.permGroup, a.serverGroup, a.tunnelGroup, a.agentGroup, a.activityGroup, a.workerAreaGroup, a.workerPanel, a.endpointLabel, a.roots, a.removeBtn, a.toggleBtn, a.readCB, a.writeCB, a.copyMoveCB, a.deleteCB, a.commandCB, a.backupCB, a.endpoint, a.startStop, a.tunnelStatus, a.tunnelIDEdit, a.apiKeyEdit, a.startTunnel, a.agentEnableCB, a.agentAPIKey, a.agentCountBtn, a.agentBackendBtn, a.chatGPTLoginBtn, a.agentModel, a.turboStatus, a.logBox}
 	for _, h := range handles {
 		if h != 0 {
 			pSendMessageW.Call(h, WM_SETFONT, font, 1)
@@ -468,10 +489,68 @@ func (a *GUIApp) layout() {
 	move(get(ID_OPEN_WORKERS), 865, 636, 160, 30)
 	move(createOrGetStatic(a.hwnd, 1076, "Model"), 30, 681, 55, 22)
 	move(a.agentModel, 90, 677, 210, 26)
-	move(a.turboStatus, 320, 681, 520, 22)
+	move(a.turboStatus, 320, 681, 285, 22)
+	move(a.chatGPTLoginBtn, 615, 676, 145, 30)
+	move(a.agentBackendBtn, 770, 676, 255, 30)
 
 	move(a.activityGroup, 15, 740, w-30, h-755)
 	move(a.logBox, 25, 762, w-50, h-790)
+	move(a.workerAreaGroup, 15, 740, w-30, h-755)
+	move(a.workerPanel, 25, 762, w-50, h-790)
+	a.layoutWorkerWindows()
+}
+
+func (a *GUIApp) layoutWorkerWindows() {
+	if a == nil || a.workerPanel == 0 {
+		return
+	}
+	a.workerMu.Lock()
+	order := append([]string(nil), a.workerOrder...)
+	windows := make([]uintptr, 0, len(order))
+	for _, id := range order {
+		if hwnd := a.workerWindows[id]; hwnd != 0 {
+			windows = append(windows, hwnd)
+		}
+	}
+	a.workerMu.Unlock()
+
+	active := len(windows) > 0
+	if active {
+		setText(a.workerAreaGroup, fmt.Sprintf("Active workers — %d", len(windows)))
+		pShowWindow.Call(a.activityGroup, SW_HIDE)
+		pShowWindow.Call(a.logBox, SW_HIDE)
+		pShowWindow.Call(a.workerAreaGroup, SW_SHOW)
+		pShowWindow.Call(a.workerPanel, SW_SHOW)
+	} else {
+		pShowWindow.Call(a.workerAreaGroup, SW_HIDE)
+		pShowWindow.Call(a.workerPanel, SW_HIDE)
+		pShowWindow.Call(a.activityGroup, SW_SHOW)
+		pShowWindow.Call(a.logBox, SW_SHOW)
+		return
+	}
+
+	var r rect
+	pGetClientRect.Call(a.workerPanel, uintptr(unsafe.Pointer(&r)))
+	w := int(r.Right - r.Left)
+	h := int(r.Bottom - r.Top)
+	if w < 1 || h < 1 {
+		return
+	}
+	cols := len(windows)
+	if cols > 4 {
+		cols = 4
+	}
+	rows := (len(windows) + cols - 1) / cols
+	gap := 4
+	cellW := (w - gap*(cols-1)) / cols
+	cellH := (h - gap*(rows-1)) / rows
+	for i, hwnd := range windows {
+		row := i / cols
+		col := i % cols
+		x := col * (cellW + gap)
+		y := row * (cellH + gap)
+		pMoveWindow.Call(hwnd, uintptr(x), uintptr(y), uintptr(cellW), uintptr(cellH), 1)
+	}
 }
 
 func (a *GUIApp) handleCommand(id, code int) {
@@ -531,6 +610,14 @@ func (a *GUIApp) handleCommand(id, code int) {
 	case ID_AGENT_COUNT:
 		if code == 0 {
 			a.cycleAgentCount()
+		}
+	case ID_AGENT_BACKEND:
+		if code == 0 {
+			a.cycleWorkerBackend()
+		}
+	case ID_CHATGPT_LOGIN:
+		if code == 0 {
+			a.openChatGPTLogin()
 		}
 	case ID_AGENT_API_KEY, ID_AGENT_MODEL:
 		if code == 0 {
@@ -1062,36 +1149,77 @@ func (a *GUIApp) cycleAgentCount() {
 	a.cfg.Agents.MaxTotalOutputTokens = n * a.cfg.Agents.MaxOutputTokens
 	cfg := cloneConfigPortable(a.cfg)
 	a.mu.Unlock()
-	setText(a.agentCountBtn, fmt.Sprintf("API workers: %d", n))
+	setText(a.agentCountBtn, fmt.Sprintf("Workers: %d", n))
 	_ = SaveConfig(a.configPath, cfg)
-	a.appendLog(fmt.Sprintf("Optional API worker limit set to %d.", n))
+	a.appendLog(fmt.Sprintf("Worker count set to %d.", n))
+}
+
+func (a *GUIApp) cycleWorkerBackend() {
+	a.mu.Lock()
+	backend := normalizeWorkerBackend(a.cfg.Agents.WorkerBackend)
+	switch backend {
+	case "hybrid":
+		backend = "api"
+	case "api":
+		backend = "webview"
+	default:
+		backend = "hybrid"
+	}
+	a.cfg.Agents.WorkerBackend = backend
+	a.generation++
+	cfg := cloneConfigPortable(a.cfg)
+	a.mu.Unlock()
+	setText(a.agentBackendBtn, "Backend: "+strings.Title(backend))
+	_ = SaveConfig(a.configPath, cfg)
+	a.appendLog("Worker backend set to " + backend + ".")
+}
+
+func (a *GUIApp) openChatGPTLogin() {
+	a.appendLog("Opening persistent ChatGPT worker login WebView...")
+	go func() {
+		if err := openChatGPTLoginWebView(); err != nil {
+			a.appendLog("ChatGPT login WebView failed: " + err.Error())
+			return
+		}
+		a.appendLog("ChatGPT login WebView closed. The same profile is reused by worker windows.")
+	}()
 }
 
 func (a *GUIApp) openWorkerChats() {
+	_ = a.saveAgentFields()
 	a.mu.RLock()
 	n := a.cfg.Agents.MaxAgents
-	root := "<root>"
+	backend := normalizeWorkerBackend(a.cfg.Agents.WorkerBackend)
+	root := ""
 	if len(a.cfg.Roots) > 0 {
 		root = a.cfg.Roots[0].Name
 	}
+	cfg := cloneConfigPortable(a.cfg)
 	a.mu.RUnlock()
-	if n < 2 {
-		n = 2
+	if root == "" {
+		messageBox(a.hwnd, "Create Workers", "Add at least one shared folder first.", MB_OK|MB_ICONERROR)
+		return
+	}
+	if n < 1 {
+		n = 1
 	}
 	if n > 8 {
 		n = 8
 	}
-	instruction := fmt.Sprintf("@LocalMCPServer Bearbeite die naechste freie Aufgabe des neuesten Agent-Jobs in Root %q. Nutze agent_jobs_list, dann agent_task_claim, erledige nur diese Aufgabe und speichere das Ergebnis mit agent_task_submit zurueck.", root)
-	if err := setClipboardText(instruction); err != nil {
-		a.appendLog("Clipboard warning: " + err.Error())
-	} else {
-		a.appendLog("Worker instruction copied to clipboard.")
-	}
-	for i := 0; i < n; i++ {
-		a.openURL("https://chatgpt.com/")
-		time.Sleep(80 * time.Millisecond)
-	}
-	a.appendLog(fmt.Sprintf("Opened %d visible ChatGPT worker tabs. Paste the clipboard instruction into each worker chat.", n))
+	go func() {
+		if err := cfg.Prepare(); err != nil {
+			a.appendLog("Worker launch config error: " + err.Error())
+			return
+		}
+		srv := NewServer(cfg)
+		result, err := srv.toolAgentWorkersLaunch(map[string]any{"root": root, "count": float64(n), "backend": backend})
+		if err != nil {
+			a.appendLog("Worker launch failed: " + err.Error())
+			return
+		}
+		b, _ := json.Marshal(result)
+		a.appendLog("Workers launched: " + string(b))
+	}()
 }
 
 func setClipboardText(text string) error {

@@ -4,19 +4,60 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 )
 
 const modernProtocol = "2026-07-28"
-const legacyProtocol = "2025-06-18"
+const legacyProtocol = "2025-11-25"
+const legacyProtocol20250618 = "2025-06-18"
 
 type Server struct {
-	Config *Config
-	Engine *WorkspaceEngine
+	Config        *Config
+	Engine        *WorkspaceEngine
+	bootstrapMu   sync.Mutex
+	bootstrapSeen map[string]bool
+	agentLaunchMu sync.Mutex
+	agentLaunchAt map[string]time.Time
 }
 
-func NewServer(cfg *Config) *Server { return &Server{Config: cfg, Engine: NewWorkspaceEngine()} }
+func NewServer(cfg *Config) *Server {
+	return &Server{
+		Config: cfg, Engine: NewWorkspaceEngine(),
+		bootstrapSeen: map[string]bool{}, agentLaunchAt: map[string]time.Time{},
+	}
+}
+
+func (s *Server) attachBootstrapOnce(remote string, out map[string]any) map[string]any {
+	if out == nil {
+		out = map[string]any{}
+	}
+	key := strings.TrimSpace(remote)
+	if host, _, err := net.SplitHostPort(key); err == nil && host != "" {
+		key = host
+	}
+	if key == "" {
+		key = "unknown"
+	}
+	s.bootstrapMu.Lock()
+	if s.bootstrapSeen == nil {
+		s.bootstrapSeen = make(map[string]bool)
+	}
+	first := !s.bootstrapSeen[key]
+	if first {
+		s.bootstrapSeen[key] = true
+	}
+	s.bootstrapMu.Unlock()
+	if first {
+		out["agent_bus_bootstrap"] = agentBusInstructions()
+		out["agent_bus_bootstrap_resource"] = agentBusResourceURI
+		out["agent_bus_note"] = "For non-trivial coding work with independent concerns, automatically use coding_parallel_start unless the user asks for sequential work. Do not wait for the user to mention workers."
+	}
+	return out
+}
 
 type RPCRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -54,12 +95,14 @@ func (s *Server) HandleIndex(w http.ResponseWriter, r *http.Request) {
 func (s *Server) HandleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"ok":        true,
-		"name":      "local-workspace-mcp",
-		"version":   version,
-		"roots":     len(s.Config.Roots),
-		"turbo":     true,
-		"agent_bus": true,
+		"ok":         true,
+		"name":       "local-workspace-mcp",
+		"version":    version,
+		"roots":      len(s.Config.Roots),
+		"turbo":      true,
+		"agent_bus":  true,
+		"tool_count": len(ToolDefinitions(s.Config)),
+		"protocol":   legacyProtocol,
 	})
 }
 
@@ -69,7 +112,7 @@ func rejectSuspiciousOrigin(r *http.Request) error {
 		return nil
 	}
 	low := strings.ToLower(origin)
-	if strings.HasPrefix(low, "http://127.0.0.1") || strings.HasPrefix(low, "http://localhost") || strings.HasPrefix(low, "https://127.0.0.1") || strings.HasPrefix(low, "https://localhost") {
+	if strings.HasPrefix(low, "http://127.0.0.1") || strings.HasPrefix(low, "http://localhost") || strings.HasPrefix(low, "https://127.0.0.1") || strings.HasPrefix(low, "https://localhost") || low == "https://chatgpt.com" || strings.HasSuffix(low, ".chatgpt.com") || low == "https://openai.com" || strings.HasSuffix(low, ".openai.com") {
 		return nil
 	}
 	return fmt.Errorf("browser Origin is not allowed")
@@ -112,7 +155,7 @@ func (s *Server) HandleMCP(w http.ResponseWriter, r *http.Request) {
 	modern := requestIsModern(r, req.Params)
 	if modern {
 		if err := validateModernVersion(r, req.Params); err != nil {
-			writeRPC(w, http.StatusOK, RPCResponse{JSONRPC: "2.0", ID: req.ID, Error: &RPCError{Code: -32022, Message: "Unsupported protocol version", Data: map[string]any{"supported": []string{modernProtocol, legacyProtocol}, "requested": err.Error()}}})
+			writeRPC(w, http.StatusOK, RPCResponse{JSONRPC: "2.0", ID: req.ID, Error: &RPCError{Code: -32022, Message: "Unsupported protocol version", Data: map[string]any{"supported": []string{modernProtocol, legacyProtocol, legacyProtocol20250618}, "requested": err.Error()}}})
 			return
 		}
 	}
@@ -129,7 +172,26 @@ func (s *Server) HandleMCP(w http.ResponseWriter, r *http.Request) {
 		writeRPC(w, http.StatusOK, RPCResponse{JSONRPC: "2.0", ID: req.ID, Error: rpcErr})
 		return
 	}
+	if modern {
+		result = stampModernResponse(result)
+	}
 	writeRPC(w, http.StatusOK, RPCResponse{JSONRPC: "2.0", ID: req.ID, Result: result})
+}
+
+func stampModernResponse(result any) any {
+	m, ok := result.(map[string]any)
+	if !ok {
+		return result
+	}
+	meta, _ := m["_meta"].(map[string]any)
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	if _, exists := meta["io.modelcontextprotocol/serverInfo"]; !exists {
+		meta["io.modelcontextprotocol/serverInfo"] = map[string]any{"name": "local-workspace-mcp", "version": version}
+	}
+	m["_meta"] = meta
+	return m
 }
 
 func requestIsModern(r *http.Request, params json.RawMessage) bool {
@@ -150,20 +212,27 @@ func requestIsModern(r *http.Request, params json.RawMessage) bool {
 
 func validateModernVersion(r *http.Request, params json.RawMessage) error {
 	requested := strings.TrimSpace(r.Header.Get("Mcp-Protocol-Version"))
+	metaVersion := ""
 	var env MetaEnvelope
 	if len(params) > 0 && json.Unmarshal(params, &env) == nil && env.Meta != nil {
-		if v, ok := env.Meta["io.modelcontextprotocol/protocolVersion"].(string); ok && v != "" {
-			if requested != "" && requested != v {
-				return fmt.Errorf("%s", v)
-			}
-			requested = v
+		if v, ok := env.Meta["io.modelcontextprotocol/protocolVersion"].(string); ok {
+			metaVersion = strings.TrimSpace(v)
 		}
+	}
+	// MCP 2026-07-28 is stateless and carries the protocol version in the
+	// MCP-Protocol-Version HTTP header. Some clients may additionally mirror
+	// it in _meta; if present, require consistency but do not require it.
+	if requested == "" {
+		requested = metaVersion
 	}
 	if requested == "" {
 		return fmt.Errorf("missing")
 	}
 	if requested != modernProtocol {
 		return fmt.Errorf("%s", requested)
+	}
+	if metaVersion != "" && metaVersion != requested {
+		return fmt.Errorf("%s", metaVersion)
 	}
 	return nil
 }
@@ -173,8 +242,9 @@ func (s *Server) dispatch(r *http.Request, req RPCRequest, modern bool) (any, *R
 	case "server/discover":
 		return map[string]any{
 			"resultType":        "complete",
-			"supportedVersions": []string{modernProtocol, legacyProtocol},
-			"capabilities":      map[string]any{"tools": map[string]any{}},
+			"supportedVersions": []string{modernProtocol, legacyProtocol, legacyProtocol20250618},
+			"capabilities":      map[string]any{"tools": map[string]any{}, "resources": map[string]any{}},
+			"instructions":      agentBusInstructions(),
 			"_meta":             map[string]any{"io.modelcontextprotocol/serverInfo": map[string]any{"name": "local-workspace-mcp", "version": version}},
 		}, nil
 	case "initialize":
@@ -183,24 +253,37 @@ func (s *Server) dispatch(r *http.Request, req RPCRequest, modern bool) (any, *R
 		}
 		_ = json.Unmarshal(req.Params, &p)
 		selected := legacyProtocol
-		if p.ProtocolVersion == "2025-03-26" || p.ProtocolVersion == "2024-11-05" {
+		switch p.ProtocolVersion {
+		case modernProtocol, legacyProtocol, legacyProtocol20250618, "2025-03-26", "2024-11-05":
 			selected = p.ProtocolVersion
 		}
 		return map[string]any{
 			"protocolVersion": selected,
-			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
+			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}, "resources": map[string]any{"subscribe": false, "listChanged": false}},
 			"serverInfo":      map[string]any{"name": "local-workspace-mcp", "version": version},
-			"instructions":    "Operate only inside configured roots. For coding work prefer project_snapshot, smart_search/project_search_and_read, read_symbol, batch_tools, replace_many/apply_patch_set and apply_and_validate to minimize MCP roundtrips. Use agent_job_* tools for file-based multi-chat collaboration. Deletion and command execution may be disabled by policy.",
+			"instructions":    agentBusInstructions(),
 		}, nil
 	case "ping":
 		if modern {
 			return map[string]any{"resultType": "complete"}, nil
 		}
 		return map[string]any{}, nil
+	case "resources/list":
+		return map[string]any{"resources": []map[string]any{agentBusResource()}, "ttlMs": 3600000, "cacheScope": "global"}, nil
+	case "resources/read":
+		var p struct {
+			URI string `json:"uri"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil || p.URI != agentBusResourceURI {
+			return nil, &RPCError{Code: -32602, Message: "Unknown resource URI"}
+		}
+		return map[string]any{"contents": []map[string]any{{"uri": agentBusResourceURI, "mimeType": "text/plain", "text": agentBusInstructions()}}, "ttlMs": 3600000, "cacheScope": "global"}, nil
 	case "tools/list":
 		result := map[string]any{"tools": ToolDefinitions(s.Config)}
 		if modern {
 			result["resultType"] = "complete"
+			result["ttlMs"] = 300000
+			result["cacheScope"] = "global"
 		}
 		return result, nil
 	case "tools/call":

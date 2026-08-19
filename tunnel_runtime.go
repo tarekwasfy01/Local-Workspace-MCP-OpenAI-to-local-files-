@@ -16,12 +16,8 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
-
-//go:embed embedded/tunnel-client.exe
-var embeddedTunnelClient []byte
 
 //go:embed embedded/app.ico
 var embeddedAppIcon []byte
@@ -54,10 +50,18 @@ func ensureEmbeddedRuntime() (string, string, error) {
 	}
 	tunnel := filepath.Join(dir, "tunnel-client.exe")
 	icon := filepath.Join(dir, "app.ico")
-	if b, err := os.ReadFile(tunnel); err != nil || !bytes.Equal(b, embeddedTunnelClient) {
-		if err := os.WriteFile(tunnel, embeddedTunnelClient, 0700); err != nil {
+	if len(embeddedTunnelClient) > 0 {
+		if b, err := os.ReadFile(tunnel); err != nil || !bytes.Equal(b, embeddedTunnelClient) {
+			if err := os.WriteFile(tunnel, embeddedTunnelClient, 0700); err != nil {
+				return "", "", err
+			}
+		}
+	} else {
+		external, err := findExternalTunnelClient()
+		if err != nil {
 			return "", "", err
 		}
+		tunnel = external
 	}
 	if b, err := os.ReadFile(icon); err != nil || !bytes.Equal(b, embeddedAppIcon) {
 		if err := os.WriteFile(icon, embeddedAppIcon, 0600); err != nil {
@@ -67,9 +71,46 @@ func ensureEmbeddedRuntime() (string, string, error) {
 	return tunnel, icon, nil
 }
 
+func findExternalTunnelClient() (string, error) {
+	candidates := make([]string, 0, 8)
+	if configured := strings.TrimSpace(os.Getenv("TUNNEL_CLIENT_PATH")); configured != "" {
+		candidates = append(candidates, configured)
+	}
+	if exe, err := os.Executable(); err == nil {
+		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "tunnel-client.exe"))
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		candidates = append(candidates,
+			filepath.Join(cwd, "tunnel-client.exe"),
+			filepath.Join(cwd, "dist", "tunnel-client.exe"))
+	}
+	if fromPath, err := exec.LookPath("tunnel-client.exe"); err == nil {
+		candidates = append(candidates, fromPath)
+	}
+	seen := map[string]bool{}
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
+		abs, err := filepath.Abs(candidate)
+		if err != nil {
+			continue
+		}
+		key := strings.ToLower(filepath.Clean(abs))
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if info, err := os.Stat(abs); err == nil && !info.IsDir() {
+			return abs, nil
+		}
+	}
+	return "", fmt.Errorf("tunnel-client.exe is not embedded in this source build. Set TUNNEL_CLIENT_PATH or place tunnel-client.exe beside the built application")
+}
+
 func hiddenCmd(name string, args ...string) *exec.Cmd {
 	c := exec.Command(name, args...)
-	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	hideConsoleWindow(c)
 	return c
 }
 
@@ -88,7 +129,7 @@ func runTunnelTool(bin, apiKey, tunnelID string, timeout time.Duration, args ...
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	c := exec.CommandContext(ctx, bin, args...)
-	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	hideConsoleWindow(c)
 	c.Env = tunnelEnv(apiKey, tunnelID)
 	out, err := c.CombinedOutput()
 	if ctx.Err() == context.DeadlineExceeded {

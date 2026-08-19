@@ -75,3 +75,9 @@ Environment variables such as `CONTROL_PLANE_API_KEY` and `OPENAI_API_KEY` are i
 ## Index/cache scope
 
 The Turbo index keeps selected source text and hashes in process memory while the application runs. It does not intentionally persist a semantic code index to disk.
+
+## API worker security
+
+API workers never receive unrestricted filesystem paths. Their local function calls are routed through the same configured root/path validation and permission checks as MCP tools. Write/edit/build/test operations remain constrained to the selected root; `run_command` is exposed to API workers only when the global command-execution permission is enabled.
+
+The Agent API key is protected with Windows DPAPI. If no separate Agent API key is configured, the server may try the already protected Secure MCP Tunnel runtime key as a convenience fallback. This does not grant new permissions to the key: if it lacks Responses API access, OpenAI will reject the model request and the server reports the error.
